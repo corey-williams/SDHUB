@@ -2415,6 +2415,23 @@
   }
 
   // ---------- Admin ----------
+  // Upcoming Schedule Adjustments filter: first and last day of each choice. Weeks run Mon–Sun, like Home.
+  const adjWeek = (today, n) => {
+    const mon = addDays(today, -((parseYmd(today).getDay() + 6) % 7) + n * 7);
+    return [mon, addDays(mon, 6)];
+  };
+  const adjMonth = (today, n) => {
+    const d = parseYmd(today);
+    return [ymd(new Date(d.getFullYear(), d.getMonth() + n, 1)), ymd(new Date(d.getFullYear(), d.getMonth() + n + 1, 0))];
+  };
+  const ADJ_RANGES = {
+    today: { range: (t) => [t, t], empty: ' today' },
+    week: { range: (t) => adjWeek(t, 0), empty: ' for the rest of this week' },
+    nextweek: { range: (t) => adjWeek(t, 1), empty: ' next week' },
+    month: { range: (t) => adjMonth(t, 0), empty: ' for the rest of this month' },
+    nextmonth: { range: (t) => adjMonth(t, 1), empty: ' next month' },
+    all: { range: () => ['0000-01-01', '9999-12-31'], empty: '' },
+  };
   function renderAdmin() {
     $('#admin-login').hidden = S.admin;
     $('#admin-panel').hidden = !S.admin;
@@ -2511,8 +2528,12 @@
           .join('')
       : `<div class="empty-big">No coverage gaps in the next 14 days ✓</div>`;
 
+    const adjKey = ADJ_RANGES[S.adjRange] ? S.adjRange : 'all';
+    $('#adj-range').value = adjKey;
+    const [adjFrom, adjTo] = ADJ_RANGES[adjKey].range(today);
+    // Not over yet, and at least one day falls in the chosen range.
     const adjs = S.overrides
-      .filter((o) => o.end >= today && emp(o.employeeId))
+      .filter((o) => o.end >= today && o.start <= adjTo && o.end >= adjFrom && emp(o.employeeId))
       .sort((a, b) => a.start.localeCompare(b.start) || a.employeeId.localeCompare(b.employeeId));
     const ADJ_SHOW = 5;
     const more = adjs.length - ADJ_SHOW;
@@ -2529,7 +2550,7 @@
             );
           })
           .join('')
-      : `<div class="empty-big">No current or upcoming adjustments.</div>`;
+      : `<div class="empty-big">No ${adjKey === 'all' ? 'upcoming ' : ''}adjustments${ADJ_RANGES[adjKey].empty}.</div>`;
     renderHistory();
 
     // Regions table: show/hide, and per-region coverage gap alerts.
@@ -4228,7 +4249,12 @@
     };
     $('#gaps-open').onclick =() => $('#gaps-dialog').showModal();
     $$('#gaps-dialog [data-close]').forEach((b) => (b.onclick = () => $('#gaps-dialog').close()));
-    $('#adj-more').onclick =() => { S.adjAll = !S.adjAll; renderAdmin(); };
+    $('#adj-range').onchange = (ev) => {
+      S.adjRange = ev.target.value;
+      S.adjAll = false; // back to the first 5
+      renderAdmin();
+    };
+    $('#adj-more').onclick = () => { S.adjAll = !S.adjAll; renderAdmin(); };
     $('#hist-list').addEventListener('click', (ev) => {
       if (ev.target.closest('#hist-all')) S.histAll = true;
       else if (ev.target.closest('#hist-earlier')) {
