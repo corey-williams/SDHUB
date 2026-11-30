@@ -459,6 +459,18 @@
     if (abs.reason === LEAVING) return t < end ? [{ a: abs, from: t, to: end, leaving: true }] : [];
     return t > s ? [{ a: abs, from: s, to: t }] : [];
   }
+  // "Leaving early" reads "Left early" once the time they leave has passed.
+  // Display only: the saved reason stays "Leaving early".
+  function hasLeft(a, dateStr = a.start) {
+    if (a.reason !== LEAVING || !TIME_RE.test(a.arriveAt || '')) return false;
+    const e = emp(a.employeeId);
+    const at = parseYmd(dateStr);
+    // Uses the same time as their bar, so overnight shifts can leave after midnight.
+    const span = e && lateSpans(e, dateStr, effectiveShift(e, dateStr, at.getDay())).find((x) => x.a === a);
+    at.setHours(0, span ? span.from : toMin(a.arriveAt));
+    return Date.now() >= at.getTime();
+  }
+  const reasonText = (a, dateStr) => (hasLeft(a, dateStr) ? 'Left early' : a.reason);
   // Everything that makes someone unavailable during their shift.
   function busySpans(e, dateStr, shift) {
     return [...meetingSpans(e, dateStr, shift), ...breakSpans(e, dateStr, shift), ...ptoSpans(e, dateStr, shift), ...lateSpans(e, dateStr, shift)];
@@ -1879,7 +1891,7 @@
       const lateBlocks = lates
         .map(
           ({ a, from, to, leaving }) =>
-            `<div class="mtg late-block" style="left:${((from - s) / (e - s)) * 100}%;width:${((to - from) / (e - s)) * 100}%" title="${leaving ? `Leaving early at ${fmtTime(a.arriveAt)}` : `Late: in at ${fmtTime(a.arriveAt)}`}${a.note ? ` — ${esc(a.note)}` : ''}${a.setBy ? `\n${esc(byLine('Set', a.setBy, a.setAt))}` : ''}"><span class="mtg-name">${leaving ? 'Leaving early' : 'Late'}</span></div>`
+            `<div class="mtg late-block" style="left:${((from - s) / (e - s)) * 100}%;width:${((to - from) / (e - s)) * 100}%" title="${leaving ? `${reasonText(a, S.homeDate)} at ${fmtTime(a.arriveAt)}` : `Late: in at ${fmtTime(a.arriveAt)}`}${a.note ? ` — ${esc(a.note)}` : ''}${a.setBy ? `\n${esc(byLine('Set', a.setBy, a.setAt))}` : ''}"><span class="mtg-name">${leaving ? reasonText(a, S.homeDate) : 'Late'}</span></div>`
         )
         .join('');
       // Split shift: the part worked for another region, in that region's color.
@@ -2119,7 +2131,7 @@
         .map(({ e, absence: a }) =>
           personRow(
             e,
-            `<span class="ooo-right"><span class="tag absent"${a.setBy ? ` title="${esc(byLine('Set', a.setBy, a.setAt))}"` : ''}>${esc(a.reason)}</span>${S.admin ?`<button class="btn ghost icon xs" data-unabsent="${a.id}" data-unabsent-emp="${e.id}" title="Edit or remove" aria-label="Edit absence for ${esc(e.name)}"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>` : ''}</span>`,
+            `<span class="ooo-right"><span class="tag absent"${a.setBy ? ` title="${esc(byLine('Set', a.setBy, a.setAt))}"` : ''}>${esc(reasonText(a, S.homeDate))}</span>${S.admin ?`<button class="btn ghost icon xs" data-unabsent="${a.id}" data-unabsent-emp="${e.id}" title="Edit or remove" aria-label="Edit absence for ${esc(e.name)}"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>` : ''}</span>`,
             // Just who and their region; the tag says why.
             sub(e, '')
           )
@@ -2200,9 +2212,9 @@
       return !list.some((b) => b !== a && b.employeeId === a.employeeId && b.start <= a.start && b.end >= a.end && (b.createdAt || '') > (a.createdAt || ''));
     });
   }
-  // "Sick", "Late 9 AM", "Leaving early 2 PM".
+  // "Sick", "Late 9 AM", "Leaving early 2 PM" ("Left early 2 PM" once they've left).
   function absenceLabel(a) {
-    return isTimed(a.reason) && TIME_RE.test(a.arriveAt || '') ? `${a.reason} ${fmtTime(a.arriveAt)}` : a.reason;
+    return isTimed(a.reason) && TIME_RE.test(a.arriveAt || '') ? `${reasonText(a)} ${fmtTime(a.arriveAt)}` : a.reason;
   }
 
   function renderCalendar() {
@@ -4849,7 +4861,10 @@
     // Keep the "Now" line and the Events feed current. Skips while a dialog or
     // picker is open so nothing jumps under the user.
     setInterval(() => {
-      if (S.data && currentTab() === 'home' && S.homeDate === ymd(new Date()) && !document.querySelector('dialog[open]') && !P.el && $('#bar-menu').hidden) renderHome();
+      if (!S.data || document.querySelector('dialog[open]') || P.el || !$('#bar-menu').hidden) return;
+      if (currentTab() === 'home' && S.homeDate === ymd(new Date())) renderHome();
+      // So "Leaving early" changes to "Left early" on the PTO calendar too.
+      if (currentTab() === 'pto') renderCalendar();
     }, 30000);
   }
 
