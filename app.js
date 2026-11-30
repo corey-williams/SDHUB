@@ -380,15 +380,50 @@
   // Each employee can have up to two breaks and a lunch, the same on every
   // working day: { start: 'HH:MM', mins: 15 }. Shown on Home and counted as
   // "not available" for coverage, like meetings.
+  // data.breakDays holds changes for specific dates, set in Adjust Hours. Each one has
+  // all the breaks and lunch for its dates. They're separate from hours adjustments.
+  const cleanBreak = (b) => (b && TIME_RE.test(b.start || '') && Number.isInteger(b.mins) && b.mins >= 5 && b.mins <= 120 ? { start: b.start, mins: b.mins } : null);
+  const breakSet = (x) => ({ breaks: [cleanBreak(x?.breaks?.[0]), cleanBreak(x?.breaks?.[1])], lunch: cleanBreak(x?.lunch) });
+  const sameBreaks = (a, b) => JSON.stringify(breakSet(a)) === JSON.stringify(breakSet(b));
+  function normBreakDays(list) {
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter((x) => x && typeof x.id === 'string' && x.employeeId && DATE_RE.test(x.start || '') && DATE_RE.test(x.end || ''))
+      .map((x) => ({ ...x, ...breakSet(x) }));
+  }
+  // The change covering a date, if any. If several do, the most recent one wins.
+  function breakDayFor(e, dateStr) {
+    let best = null;
+    for (const x of S.data?.breakDays || []) {
+      if (x.employeeId !== e.id || x.start > dateStr || x.end < dateStr) continue;
+      if (!best || (x.createdAt || '') > (best.createdAt || '')) best = x;
+    }
+    return best;
+  }
+  // Whether a break falls completely inside a shift (shifts can run past midnight).
+  function breakFits(b, shift) {
+    const s = toMin(shift.start), end = shiftEndMin(shift);
+    let bs = toMin(b.start);
+    if (bs < s && bs + 1440 < end) bs += 1440;
+    return bs >= s && bs + b.mins <= end;
+  }
+  // "Break 1 10 AM – 10:15 AM, Lunch 12 PM – 12:30 PM, no Break 2"
+  function breaksText(x, e) {
+    const now = breakSet(x), usual = breakSet(e);
+    const one = (label, b, was) => (b ? `${label} ${fmtBreak(b)}` : was ? `no ${label}` : '');
+    return (
+      [one('Break 1', now.breaks[0], usual.breaks[0]), one('Lunch', now.lunch, usual.lunch), one('Break 2', now.breaks[1], usual.breaks[1])].filter(Boolean).join(', ') || 'No breaks or lunch'
+    );
+  }
   function breakList(e) {
     const out = [];
     (e.breaks || []).forEach((b, i) => b && out.push({ kind: 'break', label: 'Break', n: i + 1, ...b }));
     if (e.lunch) out.push({ kind: 'lunch', label: 'Lunch', ...e.lunch });
     return out;
   }
-  function breakSpans(e, shift) {
+  function breakSpans(e, dateStr, shift) {
     const s = toMin(shift.start), end = shiftEndMin(shift);
-    return breakList(e)
+    return breakList(breakDayFor(e, dateStr) || e)
       .map((b) => {
         let bs = toMin(b.start);
         if (bs < s && bs + 1440 < end) bs += 1440;
@@ -426,7 +461,7 @@
   }
   // Everything that makes someone unavailable during their shift.
   function busySpans(e, dateStr, shift) {
-    return [...meetingSpans(e, dateStr, shift), ...breakSpans(e, shift), ...ptoSpans(e, dateStr, shift), ...lateSpans(e, dateStr, shift)];
+    return [...meetingSpans(e, dateStr, shift), ...breakSpans(e, dateStr, shift), ...ptoSpans(e, dateStr, shift), ...lateSpans(e, dateStr, shift)];
   }
   const GRIP_ICON = `<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>`;
   const X_ICON = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
@@ -911,6 +946,7 @@
             .filter((a) => a && DATE_RE.test(a.start || '') && DATE_RE.test(a.end || ''))
             .map((a) => (OLD_REASONS[a.reason] ? { ...a, reason: OLD_REASONS[a.reason] } : a))
         : [],
+      breakDays: normBreakDays(d.breakDays),
       history: Array.isArray(d.history) ? d.history.filter((h) => h && typeof h.at === 'string' && typeof h.action === 'string') : [],
       updatedAt: d.updatedAt || null,
     };
@@ -1819,11 +1855,13 @@
             }\nClick to edit"><span class="mtg-name">${m.repeat && m.repeat !== 'none' ? '↻ ' : ''}${esc(m.title)}</span></div>`
         )
         .join('');
-      const brks = breakSpans(w.e, w.shift);
+      const brks = breakSpans(w.e, S.homeDate, w.shift);
+      const bd = breakDayFor(w.e, S.homeDate);
+      const bdTip = bd ? `\nBreaks changed for this day${bd.note ? `: ${bd.note}` : ''}${bd.setBy ? `\n${byLine('Set', bd.setBy, bd.setAt)}` : ''}` : '';
       const brkBlocks = brks
         .map(
           ({ b, from, to }) =>
-            `<div class="brk ${b.kind}" style="left:${((from - s) / (e - s)) * 100}%;width:${((to - from) / (e - s)) * 100}%" title="${b.label}: ${esc(fmtBreak(b))}">${b.kind === 'lunch' ? LUNCH_ICON : BREAK_ICON}</div>`
+            `<div class="brk ${b.kind}" style="left:${((from - s) / (e - s)) * 100}%;width:${((to - from) / (e - s)) * 100}%" title="${b.label}: ${esc(fmtBreak(b) + bdTip)}">${b.kind === 'lunch' ? LUNCH_ICON : BREAK_ICON}</div>`
         )
         .join('');
       // Partial-day PTO: the hours they're out, labeled PTO.
@@ -1860,6 +1898,7 @@
         brks.map(({ b }) => `\n${b.label}: ${fmtBreak(b)}`).join('') +
         (o ? ` (${w.shift.extra ? 'extra shift' : 'adjusted'}${o.note ? ': ' + o.note : ''})${o.setBy ? `\n${byLine(w.shift.extra ? 'Extra shift added' : 'Adjusted', o.setBy, o.setAt)}` : ''}` : '') +
         (w.pending ? ' (PTO pending)' : '') +
+        bdTip +
         mtgs.map(({ m }) => `\nMeeting: ${m.title}, ${fmtTime(m.startTime)} – ${fmtTime(m.endTime)}`).join('') +
         `\nClick to ${S.admin ? 'add a meeting block or adjust hours' : 'add a meeting block'}`;
       return `<div class="tl-row">
@@ -2022,7 +2061,7 @@
         else if (nowMin < late.to) add(next, { t: late.to, kind: 'start', text: `${name} coming in late` });
       } else if (nowMin < s) add(next, { t: s, kind: 'start', text: `${name}'s shift starts`, sub: `${fmtTime(w.shift.start)} – ${fmtTime(w.shift.end)}` });
       const spans = [
-        ...breakSpans(w.e, w.shift).map((x) => ({ ...x, kind: x.b.kind, what: x.b.kind === 'lunch' ? 'lunch' : 'a break', label: x.b.kind === 'lunch' ? 'lunch' : 'break' })),
+        ...breakSpans(w.e, S.homeDate, w.shift).map((x) => ({ ...x, kind: x.b.kind, what: x.b.kind === 'lunch' ? 'lunch' : 'a break', label: x.b.kind === 'lunch' ? 'lunch' : 'break' })),
         ...meetingSpans(w.e, dateStr, w.shift).map((x) => ({ ...x, kind: 'meeting', what: `a meeting: ${x.m.title}`, label: `a meeting: ${x.m.title}` })),
       ];
       for (const x of spans) {
@@ -2532,7 +2571,7 @@
     $('#adj-range').value = adjKey;
     const [adjFrom, adjTo] = ADJ_RANGES[adjKey].range(today);
     // Not over yet, and at least one day falls in the chosen range.
-    const adjs = S.overrides
+    const adjs = [...S.overrides, ...(S.data.breakDays || []).map((x) => ({ ...x, isBreaks: true }))]
       .filter((o) => o.end >= today && o.start <= adjTo && o.end >= adjFrom && emp(o.employeeId))
       .sort((a, b) => a.start.localeCompare(b.start) || a.employeeId.localeCompare(b.employeeId));
     const ADJ_SHOW = 5;
@@ -2543,6 +2582,12 @@
       ? (S.adjAll ? adjs : adjs.slice(0, ADJ_SHOW))
           .map((o) => {
             const e = emp(o.employeeId);
+            if (o.isBreaks)
+              return personRow(
+                e,
+                `<div class="req-actions"><button class="btn ghost xs" data-del-brk="${esc(o.id)}">Remove</button></div>`,
+                `${esc(fmtRange(o.start, o.end))} · <b>${esc(breaksText(o, e))}</b>${o.note ? ' · ' + esc(o.note) : ''}`
+              );
             return personRow(
               e,
               `<div class="req-actions"><button class="btn ghost xs" data-del-ovr="${o.id}">Remove</button></div>`,
@@ -3043,13 +3088,14 @@
   // ---------- breaks & lunch editor ----------
   // Rows: b0 = Break 1, lunch, b1 = Break 2. Defaults are suggested from the
   // shift: a break ~2 hours in, lunch around the middle, a break ~2 hours before the end.
-  function loadBreaks(e, sched) {
+  // Used by Edit employee (#brk-box) and Adjust Hours (#ovr-brk-box). `e` is an employee or a break change.
+  function loadBreaks(e, sched, box = '#brk-box') {
     const base = sched.find((d) => d.on) || { start: '08:00', end: '17:00' };
     const s = toMin(base.start), en = shiftEndMin(base);
     const hhmm = (m) => minToHHMM(Math.round(m / 15) * 15);
     const defaults = { b0: hhmm(s + 120), lunch: hhmm((s + en) / 2 - 15), b1: hhmm(en - 120) };
     const cur = { b0: e?.breaks?.[0], lunch: e?.lunch, b1: e?.breaks?.[1] };
-    for (const row of $$('#brk-box .brk-row')) {
+    for (const row of $$(`${box} .brk-row`)) {
       const k = row.dataset.k, v = cur[k];
       $('.b-on', row).checked = !!v;
       $('.b-start', row).value = v ? v.start : defaults[k];
@@ -3057,9 +3103,9 @@
       row.classList.toggle('off', !v);
     }
   }
-  function readBreaks() {
+  function readBreaks(box = '#brk-box') {
     const get = (k) => {
-      const row = $(`#brk-box .brk-row[data-k="${k}"]`);
+      const row = $(`${box} .brk-row[data-k="${k}"]`);
       return $('.b-on', row).checked ? { start: $('.b-start', row).value, mins: Number($('.b-mins', row).value) } : null;
     };
     return { breaks: [get('b0'), get('b1')], lunch: get('lunch') };
@@ -3269,6 +3315,16 @@
     updateOvrHint();
     $('#ovr-existing').hidden = !o;
     if (o) $('#ovr-existing-text').textContent = `This day already has an adjustment (${fmtRange(o.start, o.end)}, ${fmtTime(o.startTime)} – ${fmtTime(o.endTime)}${o.note ? ', ' + o.note : ''}).`;
+    // Breaks & lunch for this day, plus what the form started with (to tell what was changed).
+    const bd = breakDayFor(e, dateStr);
+    S.ovrBreakDay = bd ? bd.id : null;
+    loadBreaks(bd || e, [{ ...hours, on: true }], '#ovr-brk-box');
+    S.ovrStart = {
+      on: shift.on, hasOverride: !!o, date: dateStr, startTime: f.startTime.value, endTime: f.endTime.value,
+      allDays: f.allDays.checked, breaks: readBreaks('#ovr-brk-box'),
+    };
+    $('#ovr-brk-existing').hidden = !bd;
+    if (bd) $('#ovr-brk-existing-text').textContent = `Breaks are changed for ${fmtRange(bd.start, bd.end)}${bd.note ? ` (${bd.note})` : ''}.${bd.setBy ? ` ${byLine('Set', bd.setBy, bd.setAt)}.` : ''}`;
     fillSplitFields(e, dateStr, shift, splitId);
     fillAbsentFields(e, dateStr);
     $('#ovr-mode-split').hidden = !splitsEnabled();
@@ -3367,7 +3423,7 @@
     $('#ovr-hours').hidden = mode !== 'hours';
     $('#ovr-split').hidden = mode !== 'split';
     $('#ovr-absent').hidden = mode !== 'absent';
-    $('#ovr-save').textContent = mode === 'split' ? 'Save split' : mode === 'absent' ? 'Save' : 'Save hours';
+    $('#ovr-save').textContent = mode === 'split' ? 'Save split' : 'Save';
     $('#split-delete').hidden = mode !== 'split' || !S.splitEditing;
     $('#abs-delete').hidden = mode !== 'absent' || !S.absEditing;
     const e = emp(S.ovrEmp);
@@ -3435,6 +3491,33 @@
     return { start, end, startTime, endTime, allDays: !!f.allDays.checked, note: str(f.note.value, 'Note', 120, false) };
   }
 
+  // Breaks & lunch in Adjust Hours: null if they weren't changed. Anything that was
+  // changed has to fit inside the hours being saved or, when only breaks change,
+  // inside their shift on every day they work in the date range.
+  function cleanOvrBreaks(hours, hoursChanged) {
+    const raw = readBreaks('#ovr-brk-box'), was = S.ovrStart.breaks;
+    if (JSON.stringify(raw) === JSON.stringify(was)) return null; // as typed, so a blank time still gets an error below
+    const next = cleanBreaks(raw);
+    const changed = [['Break 1', next.breaks[0], was.breaks[0]], ['Lunch', next.lunch, was.lunch], ['Break 2', next.breaks[1], was.breaks[1]]]
+      .filter(([, b, old]) => b && JSON.stringify(b) !== JSON.stringify(old));
+    const check = (shift, day) => {
+      for (const [label, b] of changed)
+        if (!breakFits(b, shift)) throw new Error(`${label} has to be inside their hours${day ? ` on ${fmtDate(day)}` : ''} (${fmtTime(shift.start)} – ${fmtTime(shift.end)})`);
+    };
+    if (hoursChanged) check({ start: hours.startTime, end: hours.endTime });
+    else {
+      let works = false;
+      for (let day = hours.start; day <= hours.end; day = addDays(day, 1)) {
+        const shift = effectiveShift(emp(S.ovrEmp), day);
+        if (!shift.on) continue;
+        works = true;
+        check(shift, hours.start === hours.end ? '' : day);
+      }
+      if (!works) throw new Error(`${firstName(emp(S.ovrEmp).name)} isn't working on ${hours.start === hours.end ? 'that day' : 'those days'}`);
+    }
+    return next;
+  }
+
   // ---------- data changes ----------
   function findIn(list, id, label) {
     const item = list.find((x) => x.id === id);
@@ -3463,6 +3546,17 @@
     const o = findIn(d.overrides, id, 'adjustment');
     logEvent(d, 'unadjust', o.employeeId, 'Removed hours adjustment', ovrDetail(o));
     d.overrides = d.overrides.filter((x) => x.id !== id);
+  }
+  const breakDetail = (x, e) => `${fmtRangeShort(x.start, x.end)} · ${breaksText(x, e)}${x.note ? ` · ${x.note}` : ''}`;
+  async function removeBreakDay(id) {
+    const x = (S.data?.breakDays || []).find((b) => b.id === id);
+    const ok = await mutate((d) => {
+      const b = findIn(d.breakDays, id, 'break change');
+      logEvent(d, 'unadjust', b.employeeId, 'Removed break/lunch change', breakDetail(b, d.employees.find((e) => e.id === b.employeeId)));
+      d.breakDays = d.breakDays.filter((y) => y.id !== id);
+    }, 'Break change removed');
+    if (ok && x) warnGaps(x.start, x.end, regionOf(emp(x.employeeId) || {}));
+    return ok;
   }
 
   const setStatus = async (id, status, msg) => {
@@ -3779,21 +3873,41 @@
         }
         return;
       }
-      let clean;
+      let clean, breaks, saveHours;
       try {
         clean = cleanOverride(ev.target);
+        const was = S.ovrStart;
+        const moved = clean.start !== was.date || clean.end !== was.date;
+        const hoursChanged =
+          !was.on || clean.startTime !== was.startTime || clean.endTime !== was.endTime || clean.allDays !== was.allDays || (was.hasOverride && moved);
+        breaks = cleanOvrBreaks(clean, hoursChanged);
+        // If only the breaks changed, leave their hours alone (no * on the day).
+        saveHours = hoursChanged || !breaks;
       } catch (e) {
         return toast(e.message, true);
       }
       const empId = S.ovrEmp;
       Object.assign(clean, stamp());
       const ok = await mutate((d) => {
-        findIn(d.employees, empId, 'employee');
+        const e = findIn(d.employees, empId, 'employee');
+        const inside = (x) => x.employeeId === empId && x.start >= clean.start && x.end <= clean.end;
+        const createdAt = new Date().toISOString();
         // Older adjustments that fall entirely inside the new range are replaced by it.
-        d.overrides = d.overrides.filter((o) => !(o.employeeId === empId && o.start >= clean.start && o.end <= clean.end));
-        d.overrides.push({ id: uid(), employeeId: empId, ...clean, createdAt: new Date().toISOString() });
-        logEvent(d, 'adjust', empId, 'Adjusted hours', ovrDetail(clean));
-      }, 'Hours adjusted');
+        if (saveHours) {
+          d.overrides = d.overrides.filter((o) => !inside(o));
+          d.overrides.push({ id: uid(), employeeId: empId, ...clean, createdAt });
+          logEvent(d, 'adjust', empId, 'Adjusted hours', ovrDetail(clean));
+        }
+        if (breaks) {
+          const { start, end, setBy, setAt } = clean;
+          const item = { id: uid(), employeeId: empId, start, end, ...breaks, note: saveHours ? '' : clean.note, setBy, setAt, createdAt };
+          d.breakDays = d.breakDays.filter((x) => !inside(x));
+          // Back to their usual breaks: nothing to save, unless a longer change still covers these dates.
+          const covered = d.breakDays.some((x) => x.employeeId === empId && x.start <= end && x.end >= start);
+          if (covered || !sameBreaks(breaks, e)) d.breakDays.push(item);
+          logEvent(d, 'adjust', empId, 'Changed breaks/lunch', breakDetail(item, e));
+        }
+      }, saveHours ? (breaks ? 'Hours and breaks updated' : 'Hours adjusted') : 'Breaks updated');
       if (ok) {
         $('#ovr-dialog').close();
         warnGaps(clean.start, clean.end, regionOf(emp(empId) || {}));
@@ -3804,6 +3918,9 @@
       if (!id) return;
       const ok = await mutate((d) => logOverrideRemoved(d, id), 'Adjustment removed');
       if (ok) $('#ovr-dialog').close();
+    };
+    $('#ovr-brk-remove').onclick = async () => {
+      if (S.ovrBreakDay && (await removeBreakDay(S.ovrBreakDay))) $('#ovr-dialog').close();
     };
 
     $('#time-off').addEventListener('click', (ev) => {
@@ -4110,6 +4227,7 @@
       }
       if (t.dataset.delOvr)
         mutate((d) => logOverrideRemoved(d, t.dataset.delOvr), 'Adjustment removed');
+      if (t.dataset.delBrk) removeBreakDay(t.dataset.delBrk);
       if (t.dataset.edit) openEmployeeDialog(emp(t.dataset.edit));
       if (t.dataset.delEmp) {
         const e = emp(t.dataset.delEmp);
@@ -4121,6 +4239,7 @@
             d.overrides = d.overrides.filter((o) => o.employeeId !== e.id);
             d.meetings = d.meetings.filter((m) => m.employeeId !== e.id);
             d.splits = (d.splits || []).filter((x) => x.employeeId !== e.id);
+            d.breakDays = d.breakDays.filter((x) => x.employeeId !== e.id);
           }, `${e.name} removed`);
       }
       if (t.id === 'logout') {
@@ -4675,9 +4794,11 @@
     };
 
     // breaks & lunch rows dim when switched off
-    $('#brk-box').addEventListener('change', (ev) => {
-      if (ev.target.classList.contains('b-on')) ev.target.closest('.brk-row').classList.toggle('off', !ev.target.checked);
-    });
+    $$('#brk-box, #ovr-brk-box').forEach((box) =>
+      box.addEventListener('change', (ev) => {
+        if (ev.target.classList.contains('b-on')) ev.target.closest('.brk-row').classList.toggle('off', !ev.target.checked);
+      })
+    );
 
     // tidy phone numbers as you leave the field
     $('#emp-form').elements.phone.addEventListener('blur', (ev) => { ev.target.value = formatPhone(ev.target.value); });

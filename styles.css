@@ -501,6 +501,14 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .dialog-foot .spacer { flex: 1; }
 .mid-dialog { width: min(480px, calc(100vw - 32px)); }
 .mid-dialog p { margin: -6px 0 0; }
+/* Breaks & lunch in Adjust Hours: the same rows as Edit employee, sized to fit the smaller window */
+.ovr-brk-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 6px; }
+#ovr-brk-box .brk-row { grid-template-columns: minmax(0, 1fr) 130px 100px; }
+/* Phones: the switch and name get their own line above the time and length */
+@media (max-width: 520px) {
+  .brk-box .brk-row, #ovr-brk-box .brk-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .brk-row .toggle { grid-column: 1 / -1; }
+}
 .small-banner { margin: 0; padding: 10px 12px; font-size: 12.5px; }
 .adj-card { min-width: 0; }
 .adj-range { width: auto; min-width: 140px; height: 34px; }

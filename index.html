@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" href="app-icon-192.png?v=6" />
   <!-- ?v= on styles.css and app.js: changed with each update, so a new page
        never runs with an old cached app.js or styles.css (or the other way round). -->
-  <link rel="stylesheet" href="styles.css?v=20261130-3" />
+  <link rel="stylesheet" href="styles.css?v=20261130-4" />
   <!-- Dark mode is set before the page draws, so it never flashes light first. -->
   <script>try { if (localStorage.getItem('sdh-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) {}</script>
 </head>
@@ -832,6 +832,30 @@
           <label>Start time <input type="time" name="startTime" step="900" /></label>
           <label>End time <input type="time" name="endTime" step="900" /></label>
         </div>
+        <div>
+          <div class="ovr-brk-head"><span class="label">Breaks &amp; lunch</span><span class="muted small">Only for these dates</span></div>
+          <div class="brk-box" id="ovr-brk-box">
+            <div class="brk-row" data-k="b0">
+              <label class="toggle"><input type="checkbox" class="b-on" /> Break 1</label>
+              <input type="time" class="b-start" step="300" value="10:00" aria-label="Break 1 start" />
+              <select class="b-mins" aria-label="Break 1 length"><option value="10">10 min</option><option value="15" selected>15 min</option><option value="20">20 min</option><option value="30">30 min</option></select>
+            </div>
+            <div class="brk-row" data-k="lunch">
+              <label class="toggle"><input type="checkbox" class="b-on" /> Lunch</label>
+              <input type="time" class="b-start" step="300" value="12:00" aria-label="Lunch start" />
+              <select class="b-mins" aria-label="Lunch length"><option value="30" selected>30 min</option><option value="45">45 min</option><option value="60">60 min</option></select>
+            </div>
+            <div class="brk-row" data-k="b1">
+              <label class="toggle"><input type="checkbox" class="b-on" /> Break 2</label>
+              <input type="time" class="b-start" step="300" value="14:30" aria-label="Break 2 start" />
+              <select class="b-mins" aria-label="Break 2 length"><option value="10">10 min</option><option value="15" selected>15 min</option><option value="20">20 min</option><option value="30">30 min</option></select>
+            </div>
+          </div>
+        </div>
+        <div class="banner small-banner" id="ovr-brk-existing" hidden>
+          <span id="ovr-brk-existing-text"></span>
+          <button type="button" class="btn ghost sm" id="ovr-brk-remove">Use usual breaks</button>
+        </div>
         <label>Note <span class="muted small">(optional)</span>
           <input name="note" maxlength="120" placeholder="e.g. Training, covering late shift" />
         </label>
@@ -872,7 +896,7 @@
         <button type="button" class="btn ghost danger-text" id="abs-delete" hidden>Remove absence</button>
         <span class="spacer"></span>
         <button type="button" class="btn ghost" data-close>Cancel</button>
-        <button type="submit" class="btn primary" id="ovr-save">Save hours</button>
+        <button type="submit" class="btn primary" id="ovr-save">Save</button>
       </div>
     </form>
   </dialog>
@@ -947,6 +971,6 @@
       setTimeout(show, 12000);
     })();
   </script>
-  <script src="app.js?v=20261130-3"></script>
+  <script src="app.js?v=20261130-4"></script>
 </body>
 </html>
