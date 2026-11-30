@@ -674,6 +674,17 @@ body.is-supervisor .admin-only { display: none !important; }
 .hol-banner { display: flex; align-items: center; gap: 12px; padding: 12px 18px; margin-bottom: 16px; border-radius: var(--radius); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--mix)); color: var(--accent-text); font-size: 14px; }
 .hol-banner svg { flex: none; }
 .hol-banner + .hol-banner { margin-top: -8px; }
+/* Monday timecards reminder (admin only) and its checklist */
+.tc-banner { display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 18px; margin-bottom: 20px; border-radius: var(--radius); background: var(--warn-soft); border: 1px solid var(--warn-border); color: var(--warn-text); font-size: 14px; }
+.tc-banner svg { flex: none; }
+.tc-banner .btn { margin-left: auto; flex: none; }
+#timecards-sub { margin: 2px 0 0; }
+.tc-list { display: flex; flex-direction: column; gap: 4px; max-height: 60vh; overflow-y: auto; }
+.tc-row { flex-direction: row; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; cursor: pointer; font-size: 14px; }
+.tc-row:hover { background: var(--surface-2); }
+.tc-row input { width: 18px; height: 18px; min-height: 0; padding: 0; margin: 0; flex: none; accent-color: var(--accent); cursor: pointer; }
+.tc-row input:checked ~ span:last-child { color: var(--muted); text-decoration: line-through; }
+.tc-foot { align-items: center; }
 /* PTO calendar: holiday bar sits on top; the day gets a light tint */
 .pto-bar.hol-bar { background: color-mix(in srgb, var(--accent) 85%, black); color: #fff; border: 0; }
 .pto-bar.hol-bar.half { background: color-mix(in srgb, var(--accent) 18%, var(--mix)); color: var(--accent-text); border: 1.5px solid var(--accent); line-height: 19px; }
