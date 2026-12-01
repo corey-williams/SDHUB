@@ -2269,6 +2269,19 @@
     return isTimed(a.reason) && TIME_RE.test(a.arriveAt || '') ? `${reasonText(a)} ${fmtTime(a.arriveAt)}` : a.reason;
   }
 
+  // The days a PTO request or call-in shows on the calendar: only days the
+  // person works (their usual days, plus any extra shifts). One with no work
+  // days in it keeps all its days, so it can still be seen and clicked.
+  function calShownDays(p) {
+    const e = emp(p.employeeId);
+    const all = [], work = [];
+    for (let ds = p.start; ds <= p.end; ds = addDays(ds, 1)) {
+      all.push(ds);
+      if (e.schedule[parseYmd(ds).getDay()].on || effectiveShift(e, ds).on) work.push(ds);
+    }
+    return work.length ? work : all;
+  }
+
   function renderCalendar() {
     const y = S.view.getFullYear(), m = S.view.getMonth();
     $('#cal-title').textContent = S.view.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
@@ -2280,20 +2293,34 @@
     const MAX_LANES = 4;
     const reqs = S.pto.filter((p) => p.status !== 'denied' && emp(p.employeeId) && ptoVisible(emp(p.employeeId)));
     const absences = visibleAbsences();
+    const shown = new Map(); // request or call-in -> its days, worked out once per draw
+    const shownDays = (x) => {
+      if (!shown.has(x)) shown.set(x, calShownDays(x));
+      return shown.get(x);
+    };
     let html = '';
 
-    // Draw one row per week. Each PTO request becomes a bar spanning its days in
-    // that week; a request that crosses a weekend continues on the next row.
+    // Draw one row per week. Each PTO request becomes a bar spanning its work
+    // days in that week, split around any day off in between; a longer request
+    // continues on the next row.
     for (let w = 0; w < weeks; w++) {
       const days = Array.from({ length: 7 }, (_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + w * 7 + i));
       const ws = ymd(days[0]), we = ymd(days[6]);
 
+      // Where a request or call-in sits in this week; null if none of its days show.
+      const weekSeg = (x) => {
+        if (x.start > we || x.end < ws) return null;
+        const all = shownDays(x);
+        const cols = all.filter((ds) => ds >= ws && ds <= we).map((ds) => daysBetween(ws, ds) - 1);
+        if (!cols.length) return null;
+        const col = cols[0], span = cols[cols.length - 1] - col + 1;
+        const skip = days.map((_, i) => !cols.includes(i));
+        return { e: emp(x.employeeId), col, span, skip, contL: all[0] < ws, contR: all[all.length - 1] > we };
+      };
       const segs = reqs
-        .filter((p) => p.start <= we && p.end >= ws)
-        .map((p) => {
-          const s = p.start < ws ? ws : p.start;
-          const e = p.end > we ? we : p.end;
-          return { p, e: emp(p.employeeId), col: daysBetween(ws, s) - 1, span: daysBetween(s, e), contL: p.start < ws, contR: p.end > we };
+        .flatMap((p) => {
+          const sg = weekSeg(p);
+          return sg ? [{ p, ...sg }] : [];
         })
         .sort((a, b) => a.col - b.col || b.span - a.span || (a.p.status === b.p.status ? a.e.name.localeCompare(b.e.name) : a.p.status === 'approved' ? -1 : 1));
 
@@ -2307,7 +2334,7 @@
       const pieces = (sg) => {
         const out = [];
         for (let c = sg.col; c < sg.col + sg.span; c++) {
-          if (closed[c]) continue;
+          if (closed[c] || sg.skip?.[c]) continue;
           const last = out[out.length - 1];
           if (last && last.col + last.span === c) last.span++;
           else out.push({ ...sg, col: c, span: 1 });
@@ -2324,11 +2351,9 @@
       };
       // Call-ins (absent, late, leaving early) go right under holidays.
       const absSegs = absences
-        .filter((a) => a.start <= we && a.end >= ws)
-        .map((a) => {
-          const s = a.start < ws ? ws : a.start;
-          const e = a.end > we ? we : a.end;
-          return { a, e: emp(a.employeeId), col: daysBetween(ws, s) - 1, span: daysBetween(s, e), contL: a.start < ws, contR: a.end > we };
+        .flatMap((a) => {
+          const sg = weekSeg(a);
+          return sg ? [{ a, ...sg }] : [];
         })
         .sort((x, y) => x.col - y.col || y.span - x.span || x.e.name.localeCompare(y.e.name));
       const open = (sg) => pieces(sg).length > 0; // skip anything that falls only on closed days
@@ -2340,7 +2365,7 @@
       for (const sg of [...absSegs, ...segs]) {
         if (sg.lane == null) continue;
         for (let c = sg.col; c < sg.col + sg.span; c++) {
-          if (closed[c]) continue;
+          if (closed[c] || sg.skip?.[c]) continue;
           count[c]++;
           if (sg.lane >= MAX_LANES) hidden[c]++;
         }
@@ -4105,10 +4130,10 @@
     function openDayList(ds) {
       S.dayListDate = ds;
       const abs = visibleAbsences()
-        .filter((a) => a.start <= ds && a.end >= ds)
+        .filter((a) => a.start <= ds && a.end >= ds && calShownDays(a).includes(ds))
         .sort((x, y) => emp(x.employeeId).name.localeCompare(emp(y.employeeId).name));
       const reqs = S.pto
-        .filter((p) => p.status !== 'denied' && p.start <= ds && p.end >= ds && emp(p.employeeId) && ptoVisible(emp(p.employeeId)))
+        .filter((p) => p.status !== 'denied' && p.start <= ds && p.end >= ds && emp(p.employeeId) && ptoVisible(emp(p.employeeId)) && calShownDays(p).includes(ds))
         .sort((a, b) => (a.status === b.status ? emp(a.employeeId).name.localeCompare(emp(b.employeeId).name) : a.status === 'approved' ? -1 : 1));
       const hols = holidaysOn(ds);
       $('#dl-title').textContent = fmtDate(ds, { weekday: 'long', month: 'long', day: 'numeric' });
