@@ -151,8 +151,18 @@
     return Math.round((parseYmd(b) - parseYmd(a)) / 86400000) + 1;
   }
   function emp(id) {
-    return S.employees.find((e) => e.id === id);
+    return id === ADMIN_ID ? adminEmp() : S.employees.find((e) => e.id === id);
   }
+  // Admin PTO is kept apart from everyone else's (data.adminPto). It only shows
+  // on the PTO calendar and the Events card, and only the admin can add or change it.
+  // For drawing, the admin is a stand-in person who works Monday to Friday.
+  const ADMIN_ID = '__admin';
+  function adminEmp() {
+    const day = (on) => ({ on, start: '08:00', end: '17:00' });
+    return { id: ADMIN_ID, name: (S.data?.settings.adminName || '').trim() || 'Admin', color: '#64748b', region: '', schedule: [day(false), day(true), day(true), day(true), day(true), day(true), day(false)] };
+  }
+  // Admin time off shaped like an approved request, for the calendar.
+  const adminPtoList = () => (S.data?.adminPto || []).map((a) => ({ ...a, employeeId: ADMIN_ID, status: 'approved', isAdmin: true }));
   function regionOf(e) {
     return REGIONS.includes(e.region) ? e.region : '';
   }
@@ -862,7 +872,7 @@
   }
   function cleanPto(body, data) {
     const employeeId = str(body.employeeId, 'Employee');
-    if (!data.employees.some((e) => e.id === employeeId)) throw new Error('That employee no longer exists');
+    if (employeeId === ADMIN_ID ? !isAdmin() : !data.employees.some((e) => e.id === employeeId)) throw new Error('That employee no longer exists');
     const start = str(body.start, 'Start date', 10);
     const end = str(body.end, 'End date', 10);
     if (!DATE_RE.test(start) || !DATE_RE.test(end)) throw new Error('Please enter valid dates');
@@ -961,6 +971,8 @@
             .map((a) => (OLD_REASONS[a.reason] ? { ...a, reason: OLD_REASONS[a.reason] } : a))
         : [],
       breakDays: normBreakDays(d.breakDays),
+      // Admin PTO: { id, start, end, fullDay, startTime?, endTime?, leaveAt?, note, createdAt, updatedAt? }
+      adminPto: Array.isArray(d.adminPto) ? d.adminPto.filter((a) => a && a.id && DATE_RE.test(a.start || '') && DATE_RE.test(a.end || '') && a.end >= a.start) : [],
       history: Array.isArray(d.history) ? d.history.filter((h) => h && typeof h.at === 'string' && typeof h.action === 'string') : [],
       updatedAt: d.updatedAt || null,
     };
@@ -2200,6 +2212,17 @@
           sub(p.e, p.partial ? `${p.req.leaveAt ? '' : 'Out '}${esc(ptoHours(p.req))}${p.req.start !== p.req.end ? ` · ${esc(fmtRangeShort(p.req.start, p.req.end))}` : ''}` : esc(fmtRangeShort(p.req.start, p.req.end)))
         )
       ),
+      // Admin time off shows on every region's tab.
+      ...adminPtoList()
+        .filter((a) => a.start <= S.homeDate && a.end >= S.homeDate && calShownDays(a).includes(S.homeDate))
+        .map((a) => {
+          const e = adminEmp();
+          return personRow(
+            e,
+            `<span class="tag approved">${isPartial(a) ? esc(ptoHours(a)) : 'PTO'}</span>`,
+            `${isPartial(a) ? `${a.leaveAt ? '' : 'Out '}${esc(ptoHours(a))}${a.start !== a.end ? ` · ${esc(fmtRangeShort(a.start, a.end))}` : ''}` : esc(fmtRangeShort(a.start, a.end))}`
+          );
+        }),
       ...pendingPto.map((x) => personRow(x.e, `<span class="tag pending">Pending</span>`, sub(x.e, esc(fmtRangeShort(x.pending.start, x.pending.end))))),
     ];
     const calIcon = `<svg class="sec-ico" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2v4M16 2v4"/></svg>`;
@@ -2291,7 +2314,7 @@
     const weeks = Math.ceil((first.getDay() + new Date(y, m + 1, 0).getDate()) / 7);
     const today = ymd(new Date());
     const MAX_LANES = 4;
-    const reqs = S.pto.filter((p) => p.status !== 'denied' && emp(p.employeeId) && ptoVisible(emp(p.employeeId)));
+    const reqs = [...S.pto.filter((p) => p.status !== 'denied' && emp(p.employeeId) && ptoVisible(emp(p.employeeId))), ...adminPtoList()];
     const absences = visibleAbsences();
     const shown = new Map(); // request or call-in -> its days, worked out once per draw
     const shownDays = (x) => {
@@ -2416,8 +2439,8 @@
           const pending = sg.p.status === 'pending';
           const cls = ['pto-bar', pending && 'pending', sg.contL && 'cont-l', sg.contR && 'cont-r'].filter(Boolean).join(' ');
           const hours = isPartial(sg.p) ? ptoHours(sg.p) : '';
-          const tip = `${sg.e.name}: ${fmtRange(sg.p.start, sg.p.end)}${hours ? `, ${hours}` : ''}${pending ? ' (pending approval)' : ''}${sg.p.note ? ` — ${sg.p.note}` : ''}${sg.p.decidedBy ? `\n${byLine('Approved', sg.p.decidedBy, sg.p.decidedAt)}` : ''}`;
-          return `<div class="${cls}${hours ? ' partial' : ''}" data-pto="${sg.p.id}" style="--c:${sg.e.color};grid-column:${sg.col + 1} / span ${sg.span};grid-row:${sg.lane + 1}" title="${esc(tip)}">${esc(shortName(sg.e.name))}${hours ? ` <b>${esc(hours)}</b>` : ''}${pending ? ' <em>pending</em>' : ''}</div>`;
+          const tip = `${sg.e.name}: ${fmtRange(sg.p.start, sg.p.end)}${hours ? `, ${hours}` : ''}${pending ? ' (pending approval)' : ''}${sg.p.note ? ` — ${sg.p.note}` : ''}${sg.p.decidedBy ? `\n${byLine('Approved', sg.p.decidedBy, sg.p.decidedAt)}` : ''}${sg.p.isAdmin && isAdmin() ? '\nClick to change' : ''}`;
+          return `<div class="${cls}${hours ? ' partial' : ''}${sg.p.isAdmin ? ` admin-pto${isAdmin() ? '' : ' locked'}` : ''}" ${sg.p.isAdmin ? `data-apto="${sg.p.id}"` : `data-pto="${sg.p.id}"`} style="--c:${sg.e.color};grid-column:${sg.col + 1} / span ${sg.span};grid-row:${sg.lane + 1}" title="${esc(tip)}">${esc(shortName(sg.e.name))}${hours ? ` <b>${esc(hours)}</b>` : ''}${pending ? ' <em>pending</em>' : ''}</div>`;
         })
         .join('');
 
@@ -2444,9 +2467,11 @@
         const list = S.employees.filter((e) => regionOf(e) === r);
         if (list.length) opts += `<optgroup label="${esc(regionLabel(r))}">${list.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}</optgroup>`;
       }
+      // The admin's own name, only while signed in as admin.
+      if (isAdmin()) opts += `<optgroup label="Admin"><option value="${ADMIN_ID}">${esc(adminEmp().name)}</option></optgroup>`;
       sel.innerHTML = opts;
     }
-    if (S.employees.some((e) => e.id === prev)) sel.value = prev;
+    if (S.employees.some((e) => e.id === prev) || (prev === ADMIN_ID && isAdmin())) sel.value = prev;
     updatePtoHint();
   }
 
@@ -4032,6 +4057,9 @@
       // Clicking a PTO bar opens that request to change or delete it.
       const bar = ev.target.closest('[data-pto]');
       if (bar) return openPtoEdit(bar.dataset.pto);
+      // Admin time off: only the admin can open it.
+      const abar = ev.target.closest('[data-apto]');
+      if (abar) return isAdmin() ? openAdminPtoEdit(abar.dataset.apto) : undefined;
       // Clicking a call-in opens it in the Absent window (admins and supervisors).
       const ab = ev.target.closest('[data-abs]');
       if (ab && S.admin) return openAbsence(ab.dataset.abs);
@@ -4090,8 +4118,16 @@
       ev.preventDefault();
       const body = { ...Object.fromEntries(new FormData(pf)), fullDay: pf.fullDay.checked };
       let hits = [];
+      const forAdmin = body.employeeId === ADMIN_ID;
       const ok = await mutate((d) => {
         const req = cleanPto(body, d);
+        // Admin time off: saved on its own, already approved, no limits or approval.
+        if (forAdmin) {
+          const { employeeId, ...rest } = req;
+          d.adminPto = d.adminPto || [];
+          d.adminPto.push({ id: uid(), ...rest, createdAt: new Date().toISOString() });
+          return;
+        }
         hits = ptoLimitHits(d, req);
         const now = new Date().toISOString();
         if (hits.length) {
@@ -4106,7 +4142,7 @@
           'PTO limit reached',
           `${regionLabel(regionOf(e || {}))} already has the maximum number of people on PTO on ${listDays(hits)}. Your request was submitted but marked denied. Please contact your manager; they can override it.`
         );
-      } else if (ok) toast('Request submitted');
+      } else if (ok) toast(forAdmin ? 'Time off added' : 'Request submitted');
       if (ok) {
         // Clear the request but keep the person, and go back to today's date.
         const who = body.employeeId;
@@ -4132,7 +4168,7 @@
       const abs = visibleAbsences()
         .filter((a) => a.start <= ds && a.end >= ds && calShownDays(a).includes(ds))
         .sort((x, y) => emp(x.employeeId).name.localeCompare(emp(y.employeeId).name));
-      const reqs = S.pto
+      const reqs = [...S.pto, ...adminPtoList()]
         .filter((p) => p.status !== 'denied' && p.start <= ds && p.end >= ds && emp(p.employeeId) && ptoVisible(emp(p.employeeId)) && calShownDays(p).includes(ds))
         .sort((a, b) => (a.status === b.status ? emp(a.employeeId).name.localeCompare(emp(b.employeeId).name) : a.status === 'approved' ? -1 : 1));
       const hols = holidaysOn(ds);
@@ -4154,6 +4190,10 @@
             const e = emp(p.employeeId);
             const what = isPartial(p) ? ptoHours(p) : 'Full day';
             const range = p.start !== p.end ? ` · ${fmtRange(p.start, p.end)}` : '';
+            if (p.isAdmin) {
+              const inner = `${avatar(e)}<span class="dl-main"><b>${esc(e.name)}</b><span class="muted small">${esc(what)}${esc(range)}</span></span><span class="tag approved">Admin</span>`;
+              return isAdmin() ? `<button type="button" class="dl-row" data-dl-apto="${p.id}">${inner}</button>` : `<div class="dl-row">${inner}</div>`;
+            }
             return `<button type="button" class="dl-row" data-dl-pto="${p.id}">${avatar(e)}<span class="dl-main"><b>${esc(e.name)}</b><span class="muted small">${esc(what)}${esc(range)}</span></span>${regionTag(e)}<span class="tag ${esc(p.status)}">${p.status === 'approved' ? 'Approved' : 'Pending'}</span></button>`;
           })
           .join('');
@@ -4165,6 +4205,11 @@
       if (ab) {
         $('#day-dialog').close();
         return openAbsence(ab.dataset.dlAbs);
+      }
+      const arow = ev.target.closest('[data-dl-apto]');
+      if (arow && isAdmin()) {
+        $('#day-dialog').close();
+        return openAdminPtoEdit(arow.dataset.dlApto);
       }
       const row = ev.target.closest('[data-dl-pto]');
       if (!row) return;
@@ -4206,6 +4251,7 @@
       const e = p && emp(p.employeeId);
       if (!e) return;
       S.peId = id;
+      S.peAdmin = false;
       const label = p.status[0].toUpperCase() + p.status.slice(1);
       $('#pe-who').innerHTML = `${avatar(e)}<span>${esc(e.name)}</span><span class="tag ${esc(p.status)}">${esc(label)}</span>`;
       const by = [p.decidedBy && byLine(p.status === 'denied' ? 'Denied' : 'Approved', p.decidedBy, p.decidedAt), p.updatedBy && byLine('Last changed', p.updatedBy, p.updatedAt)].filter(Boolean);
@@ -4225,6 +4271,28 @@
       setPeMode(partial && !p.leaveAt ? 'range' : 'leave');
       $('#pe-dialog').showModal();
     }
+    // The same window, for the admin's own time off.
+    function openAdminPtoEdit(id) {
+      const p = (S.data.adminPto || []).find((x) => x.id === id);
+      if (!p || !isAdmin()) return;
+      S.peId = id;
+      S.peAdmin = true;
+      const e = adminEmp();
+      $('#pe-who').innerHTML = `${avatar(e)}<span>${esc(e.name)}</span><span class="tag approved">Admin</span>`;
+      $('#pe-by').hidden = true;
+      pe.start.value = p.start;
+      pe.end.value = p.end;
+      pe.end.min = p.start;
+      const partial = isPartial(p);
+      pe.fullDay.checked = !partial;
+      $('#pe-times').hidden = !partial;
+      pe.ptoStart.value = partial ? p.startTime : '13:00';
+      pe.ptoEnd.value = partial && !p.leaveAt ? p.endTime : '15:00';
+      pe.note.value = p.note || '';
+      $('#pe-delete').hidden = false;
+      setPeMode(partial && !p.leaveAt ? 'range' : 'leave');
+      $('#pe-dialog').showModal();
+    }
     $$('#pe-dialog [data-close]').forEach((b) => (b.onclick = () => $('#pe-dialog').close()));
     $('#pe-mode').onclick = (ev) => {
       const b = ev.target.closest('button');
@@ -4240,6 +4308,18 @@
     pe.onsubmit = async (ev) => {
       ev.preventDefault();
       const id = S.peId;
+      if (S.peAdmin) {
+        if (!isAdmin()) return;
+        const body = { ...Object.fromEntries(new FormData(pe)), employeeId: ADMIN_ID, fullDay: pe.fullDay.checked };
+        const ok = await mutate((d) => {
+          const p = findIn(d.adminPto || [], id, 'time off');
+          const { employeeId, ...clean } = cleanPto(body, d);
+          delete p.startTime; delete p.endTime; delete p.leaveAt;
+          Object.assign(p, clean, { updatedAt: new Date().toISOString() });
+        }, 'Time off updated');
+        if (ok) $('#pe-dialog').close();
+        return;
+      }
       const orig = S.pto.find((x) => x.id === id);
       if (!orig) return;
       const body = { ...Object.fromEntries(new FormData(pe)), employeeId: orig.employeeId, fullDay: pe.fullDay.checked };
@@ -4264,6 +4344,13 @@
     };
     $('#pe-delete').onclick = async () => {
       const id = S.peId;
+      if (S.peAdmin) {
+        const p = (S.data.adminPto || []).find((x) => x.id === id);
+        if (!p || !isAdmin() || !(await confirmBox('Delete time off?', `${adminEmp().name}, ${fmtRange(p.start, p.end)}.`, 'Delete'))) return;
+        const ok = await mutate((d) => { findIn(d.adminPto || [], id, 'time off'); d.adminPto = d.adminPto.filter((x) => x.id !== id); }, 'Time off deleted');
+        if (ok) $('#pe-dialog').close();
+        return;
+      }
       const p = S.pto.find((x) => x.id === id);
       const e = p && emp(p.employeeId);
       if (!p || !(await confirmBox('Delete time off?', `${e ? e.name + ', ' : ''}${fmtRange(p.start, p.end)}. This removes the request for everyone.`, 'Delete'))) return;

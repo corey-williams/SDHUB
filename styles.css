@@ -939,6 +939,8 @@ body.is-supervisor .admin-only { display: none !important; }
   background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) 14%, var(--mix)) 0 5px, color-mix(in srgb, var(--c) 30%, var(--mix)) 5px 10px);
   color: color-mix(in srgb, var(--c) 72%, var(--ink));
 }
+/* Admin time off: only the admin can open it */
+.pto-bar.admin-pto.locked { cursor: default; }
 .pto-bar:hover { filter: brightness(.96); }
 .pto-bar.pending { background: var(--surface); border: 1.5px dashed var(--c); line-height: 19px; color: color-mix(in srgb, var(--c) 72%, var(--ink)); }
 .pto-bar em { font-style: normal; font-weight: 500; opacity: .75; margin-left: 4px; }
