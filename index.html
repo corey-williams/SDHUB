@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" href="app-icon-192.png?v=6" />
   <!-- ?v= on styles.css and app.js: changed with each update, so a new page
        never runs with an old cached app.js or styles.css (or the other way round). -->
-  <link rel="stylesheet" href="styles.css?v=20261203-2" />
+  <link rel="stylesheet" href="styles.css?v=20261203-3" />
   <!-- Dark mode is set before the page draws, so it never flashes light first. -->
   <script>try { if (localStorage.getItem('sdh-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) {}</script>
 </head>
@@ -30,7 +30,7 @@
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2v4M16 2v4"/></svg>
         PTO
       </a>
-      <a href="#notes" class="tab" data-tab="notes" id="notes-tab" hidden>
+      <a href="#notes" class="tab" data-tab="notes" id="notes-tab">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h7M9 16h5"/></svg>
         Notes
       </a>
@@ -206,16 +206,23 @@
 
     </section>
 
-    <!-- NOTES: meeting notes in a timeline -->
+    <!-- NOTES: meeting notes, announcements and reminders in a timeline -->
     <section class="view" id="view-notes" hidden>
       <div class="notes-wrap">
         <form class="card form-card notes-form" id="note-form" autocomplete="off" hidden>
           <div class="card-head">
-            <h2 id="note-form-title">Create meeting notes</h2>
+            <h2 id="note-form-title">Create Note</h2>
             <button type="button" class="btn ghost sm" id="note-cancel" hidden>Cancel</button>
           </div>
-          <div class="row2 note-row">
-            <label>Meeting date <input type="date" name="noteDate" required /></label>
+          <div class="row3 note-row">
+            <label>Type
+              <select name="noteKind">
+                <option value="meeting">Meeting</option>
+                <option value="announcement">Announcement</option>
+                <option value="reminder">Reminder</option>
+              </select>
+            </label>
+            <label>Date <input type="date" name="noteDate" required /></label>
             <label><span>Title <span class="muted small opt">(optional)</span></span> <input name="noteTitle" maxlength="80" placeholder="Team meeting" /></label>
           </div>
           <div class="rte-field">
@@ -248,20 +255,20 @@
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 5h12M12 5l-3 14M4 20l16-16"/></svg>
                 </button>
               </div>
-              <div id="note-editor" class="rte-body nt-rich" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="note-editor-label" data-placeholder="What was discussed, decisions, action items…"></div>
+              <div id="note-editor" class="rte-body nt-rich" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="note-editor-label" data-placeholder="Write the details…"></div>
             </div>
           </div>
           <div class="note-actions">
             <button class="btn ghost danger-text" type="button" id="note-delete" hidden>Delete</button>
-            <button class="btn primary" type="submit" id="note-save">Save notes</button>
+            <button class="btn primary" type="submit" id="note-save">Save note</button>
           </div>
         </form>
 
         <div class="card">
           <div class="card-head">
             <div>
-              <h2>Meeting notes</h2>
-              <p class="muted small" id="notes-sub"></p>
+              <h2>Meeting Notes / Announcements / Reminders</h2>
+              <p class="muted small" id="notes-sub" hidden></p>
             </div>
             <div class="notes-tools">
               <button class="btn ghost sm" id="notes-expand">Expand all</button>
@@ -270,7 +277,7 @@
           </div>
           <div class="notes-search" id="notes-search-wrap">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
-            <input type="search" id="notes-search" placeholder="Search meeting notes" autocomplete="off" aria-label="Search meeting notes" />
+            <input type="search" id="notes-search" placeholder="Search notes" autocomplete="off" aria-label="Search notes" />
           </div>
           <div id="notes-timeline" class="timeline"></div>
         </div>
@@ -418,9 +425,6 @@
                 <span class="label setting-gap">Split shifts</span>
                 <label class="toggle"><input type="checkbox" id="split-toggle" /> Allow split shifts</label>
                 <p class="muted small">Lets admins and supervisors move part of someone's shift to another region from <b>Adjust hours</b> on the Home tab.</p>
-                <span class="label setting-gap">Notes</span>
-                <label class="toggle"><input type="checkbox" id="notes-toggle" /> Show notes to everyone</label>
-                <p class="muted small">Off: only admins and supervisors see the <b>Notes</b> tab. On: everyone can read it (only admins and supervisors can add or change notes).</p>
               </div>
               <div>
                 <span class="label">Regions</span>
@@ -461,7 +465,7 @@
                 <input name="adminName" maxlength="60" placeholder="Your name" class="admin-name-input" />
                 <button class="btn ghost sm" type="submit">Save</button>
               </div>
-              <p class="muted small note">Shown as "Added by …" on meeting notes you add, instead of "Admin".</p>
+              <p class="muted small note">Shown as "Added by …" on notes you add, instead of "Admin".</p>
             </form>
             <span class="label setting-gap">Admin PIN</span>
             <form id="pin-form" autocomplete="off">
@@ -994,6 +998,6 @@
       setTimeout(show, 12000);
     })();
   </script>
-  <script src="app.js?v=20261203-2"></script>
+  <script src="app.js?v=20261203-3"></script>
 </body>
 </html>

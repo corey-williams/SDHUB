@@ -1108,7 +1108,11 @@ dialog form, dialog .dialog-body { padding: 22px; display: flex; flex-direction:
 .notes-form .card-head { margin-bottom: 0; }
 .notes-form textarea { resize: vertical; min-height: 140px; }
 .notes-form .opt { font-weight: 400; margin-left: 2px; }
-.notes-form .note-row { align-items: end; }
+.notes-form .note-row { align-items: end; grid-template-columns: minmax(150px, 1fr) minmax(150px, 1fr) 2fr; }
+.tag.nk { margin-right: 8px; vertical-align: 1px; font-size: 11px; }
+.tag.nk-meeting { background: var(--accent-soft); color: var(--accent); }
+.tag.nk-announcement { background: var(--ok-soft); color: var(--ok-text); }
+.tag.nk-reminder { background: var(--warn-soft); color: var(--warn-text); }
 .note-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .note-actions #note-delete { margin-right: auto; }
 .notes-tools { display: flex; gap: 6px; }
@@ -1169,4 +1173,5 @@ dialog form, dialog .dialog-body { padding: 22px; display: flex; flex-direction:
   .nt-head { grid-template-columns: 1fr auto; }
   .nt-when { min-width: 0; }
   .nt-title { grid-column: 1; }
+  .notes-form .note-row { grid-template-columns: 1fr; }
 }

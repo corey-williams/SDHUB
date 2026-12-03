@@ -953,13 +953,12 @@
           : [...ROLES],
         keySalt: d.settings?.keySalt || null,
         pagingUrl: typeof d.settings?.pagingUrl === 'string' ? d.settings.pagingUrl : '',
-        showNotes: !!d.settings?.showNotes,
         adminName: typeof d.settings?.adminName === 'string' ? d.settings.adminName.trim().slice(0, 60) : '',
         ptoMax: normPtoMax(d.settings?.ptoMax),
         // The last Monday whose timecards reminder was completed.
         timecardsDone: DATE_RE.test(d.settings?.timecardsDone || '') ? d.settings.timecardsDone : '',
       },
-      notes: Array.isArray(d.notes) ? d.notes.filter((n) => n && n.id && DATE_RE.test(n.date || '') && typeof n.body === 'string') : [],
+      notes: Array.isArray(d.notes) ? d.notes.filter((n) => n && n.id && DATE_RE.test(n.date || '') && typeof n.body === 'string').map((n) => ({ ...n, kind: NOTE_KINDS[n.kind] ? n.kind : 'meeting' })) : [],
       employees: Array.isArray(d.employees) ? d.employees : [],
       pto: Array.isArray(d.pto) ? d.pto : [],
       overrides: Array.isArray(d.overrides) ? d.overrides : [],
@@ -1328,17 +1327,11 @@
   }
 
   // ---------- routing ----------
-  // Notes: admins and supervisors always; everyone when "Show notes to everyone" is on.
-  function canSeeNotes() {
-    return S.admin || !!S.data?.settings.showNotes;
-  }
   function currentTab() {
     const t = location.hash.slice(1);
-    if (t === 'notes') return canSeeNotes() ? 'notes' : 'home';
-    return ['home', 'pto', 'admin'].includes(t) ? t : 'home';
+    return ['home', 'pto', 'notes', 'admin'].includes(t) ? t : 'home';
   }
   function showTab() {
-    $('#notes-tab').hidden = !canSeeNotes();
     const tab = currentTab();
     $$('.tab').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
     $$('.view').forEach((v) => (v.hidden = v.id !== 'view-' + tab));
@@ -1386,7 +1379,21 @@
         : '');
   }
 
-  // ---------- Notes: meeting notes timeline ----------
+  // ---------- Notes: meeting notes, announcements and reminders ----------
+  // Each note has a type, shown as a tag. With no title, a meeting is "Team meeting";
+  // an announcement or reminder shows the start of its text instead.
+  const NOTE_KINDS = {
+    meeting: { label: 'Meeting', title: 'Team meeting', hint: 'Team meeting' },
+    announcement: { label: 'Announcement', title: '', hint: 'e.g. New laptops arriving' },
+    reminder: { label: 'Reminder', title: '', hint: 'e.g. Timecards due Friday' },
+  };
+  const noteKind = (n) => NOTE_KINDS[n.kind] || NOTE_KINDS.meeting;
+  function noteTitle(n) {
+    if (n.title) return n.title;
+    if (noteKind(n).title) return noteKind(n).title;
+    const s = (n.body || '').replace(/\s+/g, ' ').trim();
+    return s.length > 70 ? s.slice(0, 70).trimEnd() + '…' : s || noteKind(n).label;
+  }
   function adminName() {
     return (S.data?.settings.adminName || '').trim();
   }
@@ -1421,31 +1428,28 @@
   function renderNotes() {
     if (!S.data) return;
     $('#note-form').hidden = !S.admin;
-    $('#notes-toggle').checked = !!S.data.settings.showNotes;
     const all = [...S.data.notes].sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || ''));
     S.notesOpen = S.notesOpen || new Set(all.slice(0, 1).map((n) => n.id)); // newest starts open
     $('#notes-search-wrap').hidden = !all.length;
-    // Search: every word must appear somewhere in the meeting (title, notes or date).
+    // Search: every word must appear somewhere in the note (type, title, text or date).
     const terms = (S.noteQuery || '').toLowerCase().split(/\s+/).filter(Boolean);
     const whenText = (n) => fmtDate(n.date, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
     const notes = terms.length
       ? all.filter((n) => {
-          const hay = `${n.title || 'Team meeting'} ${n.body || ''} ${whenText(n)} ${n.date}`.toLowerCase();
+          const hay = `${noteKind(n).label} ${noteTitle(n)} ${n.body || ''} ${whenText(n)} ${n.date}`.toLowerCase();
           return terms.every((t) => hay.includes(t));
         })
       : all;
-    $('#notes-sub').textContent = !all.length
-      ? ''
-      : terms.length
-        ? `${notes.length} of ${all.length} meeting${all.length === 1 ? '' : 's'} match`
-        : `${all.length} meeting${all.length === 1 ? '' : 's'}, newest first`;
+    // Only shown while searching: "2 of 9 notes match".
+    $('#notes-sub').hidden = !terms.length || !all.length;
+    $('#notes-sub').textContent = `${notes.length} of ${all.length} note${all.length === 1 ? '' : 's'} match`;
     $('#notes-expand').hidden = $('#notes-collapse').hidden = notes.length < 2 || !!terms.length;
     if (!all.length) {
-      $('#notes-timeline').innerHTML = `<div class="empty-big">No meeting notes yet.${S.admin ? ' Add the first one above.' : ''}</div>`;
+      $('#notes-timeline').innerHTML = `<div class="empty-big">No notes yet.${S.admin ? ' Add the first one above.' : ''}</div>`;
       return;
     }
     if (!notes.length) {
-      $('#notes-timeline').innerHTML = `<div class="empty-big">No meetings mention “${esc(S.noteQuery.trim())}”.</div>`;
+      $('#notes-timeline').innerHTML = `<div class="empty-big">No notes mention “${esc(S.noteQuery.trim())}”.</div>`;
       return;
     }
     let lastYear = String(new Date().getFullYear());
@@ -1462,7 +1466,7 @@
           <span class="nt-dot"></span>
           <button type="button" class="nt-head" data-note-toggle="${esc(n.id)}" aria-expanded="${open}">
             <span class="nt-when"><b>${esc(when)}</b><span class="muted small">${esc(relDay(n.date))}</span></span>
-            <span class="nt-title">${markTerms(esc(n.title || 'Team meeting'), terms)}</span>
+            <span class="nt-title"><span class="tag nk nk-${esc(n.kind)}">${esc(noteKind(n).label)}</span>${markTerms(esc(noteTitle(n)), terms)}</span>
             <svg class="nt-chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 9l6 6 6-6"/></svg>
           </button>
           ${open ? `<div class="nt-body">
@@ -1504,8 +1508,10 @@
     f.reset();
     $('#note-editor').innerHTML = '';
     f.noteDate.value = ymd(new Date());
-    $('#note-form-title').textContent = 'Create meeting notes';
-    $('#note-save').textContent = 'Save notes';
+    f.noteKind.value = 'meeting';
+    f.noteTitle.placeholder = NOTE_KINDS.meeting.hint;
+    $('#note-form-title').textContent = 'Create Note';
+    $('#note-save').textContent = 'Save note';
     $('#note-cancel').hidden = $('#note-delete').hidden = true;
   }
   function editNote(id) {
@@ -1515,8 +1521,10 @@
     S.noteEditing = id;
     f.noteDate.value = n.date;
     f.noteTitle.value = n.title || '';
+    f.noteKind.value = n.kind;
+    f.noteTitle.placeholder = noteKind(n).hint;
     $('#note-editor').innerHTML = noteHtml(n);
-    $('#note-form-title').textContent = 'Edit meeting notes';
+    $('#note-form-title').textContent = 'Edit Note';
     $('#note-save').textContent = 'Save changes';
     $('#note-cancel').hidden = $('#note-delete').hidden = false;
     renderNotes();
@@ -1650,8 +1658,8 @@
   async function deleteNote(id) {
     const n = S.data.notes.find((x) => x.id === id);
     if (!n) return;
-    if (!(await confirmBox('Delete meeting notes?', `This removes the notes for ${n.title || 'Team meeting'} on ${fmtDate(n.date, { weekday: 'short', month: 'short', day: 'numeric' })}. It can't be undone here (OneDrive version history still has it).`, 'Delete'))) return;
-    const ok = await mutate((d) => { d.notes = (d.notes || []).filter((x) => x.id !== id); }, 'Notes deleted');
+    if (!(await confirmBox('Delete note?', `This removes ${noteTitle(n)} on ${fmtDate(n.date, { weekday: 'short', month: 'short', day: 'numeric' })}. It can't be undone here (OneDrive version history still has it).`, 'Delete'))) return;
+    const ok = await mutate((d) => { d.notes = (d.notes || []).filter((x) => x.id !== id); }, 'Note deleted');
     if (ok && S.noteEditing === id) { resetNoteForm(); renderNotes(); }
   }
 
@@ -4570,13 +4578,6 @@
       renderHistory();
     });
 
-    // Notes visible to everyone on/off
-    $('#notes-toggle').addEventListener('change', (ev) => {
-      const on = ev.target.checked;
-      mutate((d) => { d.settings.showNotes = on; }, `Notes ${on ? 'shown to everyone' : 'limited to admins and supervisors'}`).then((ok) => {
-        if (!ok) ev.target.checked = !on;
-      });
-    });
 
     // Notes tab: create / edit / delete, expand / collapse
     bindRichEditor();
@@ -4586,18 +4587,19 @@
       if (!S.admin) return;
       const f = ev.target;
       const date = f.noteDate.value, title = f.noteTitle.value.trim().slice(0, 80);
+      const kind = NOTE_KINDS[f.noteKind.value] ? f.noteKind.value : 'meeting';
       const html = sanitizeRich($('#note-editor').innerHTML);
       const body = richToText(html); // plain-text copy, readable in data.json
-      if (!DATE_RE.test(date)) return toast('Pick the meeting date', true);
-      if (!body) return toast('Add the meeting notes', true);
-      if (html.length > 100000) return toast('These notes are too long to save in one meeting', true);
+      if (!DATE_RE.test(date)) return toast('Pick the date', true);
+      if (!body) return toast('Add the details', true);
+      if (html.length > 100000) return toast('This note is too long to save', true);
       const id = S.noteEditing;
       const now = new Date().toISOString();
       const ok = await mutate((d) => {
         d.notes = d.notes || [];
-        if (id) Object.assign(findIn(d.notes, id, 'note'), { date, title, body, html, updatedAt: now });
-        else d.notes.push({ id: uid(), kind: 'meeting', date, title, body, html, author: noteAuthor(), createdAt: now, updatedAt: now });
-      }, id ? 'Notes updated' : 'Notes saved');
+        if (id) Object.assign(findIn(d.notes, id, 'note'), { kind, date, title, body, html, updatedAt: now });
+        else d.notes.push({ id: uid(), kind, date, title, body, html, author: noteAuthor(), createdAt: now, updatedAt: now });
+      }, id ? 'Note updated' : 'Note saved');
       if (ok) {
         const newest = !id && [...S.data.notes].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))[0];
         if (newest) S.notesOpen.add(newest.id);
@@ -4606,6 +4608,8 @@
       }
     };
     $('#note-cancel').onclick = () => { resetNoteForm(); renderNotes(); };
+    // The title's placeholder follows the type.
+    $('#note-form').noteKind.onchange = (ev) => { $('#note-form').noteTitle.placeholder = (NOTE_KINDS[ev.target.value] || NOTE_KINDS.meeting).hint; };
     $('#note-delete').onclick = () => S.noteEditing && deleteNote(S.noteEditing);
     $('#notes-timeline').addEventListener('click', (ev) => {
       const t = ev.target.closest('[data-note-toggle]');
@@ -4812,7 +4816,7 @@
       if (ok) S.pagingDirty = false;
     };
 
-    // Admin name, shown on meeting notes the admin adds.
+    // Admin name, shown on notes the admin adds.
     $('#admin-name-form').adminName.addEventListener('input', () => (S.adminNameDirty = true));
     $('#admin-name-form').onsubmit = async (ev) => {
       ev.preventDefault();
