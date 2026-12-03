@@ -121,8 +121,9 @@ h2 { font-size: 16px; font-weight: 650; }
 .tab {
   position: relative; display: flex; align-items: center; gap: 7px;
   padding: 7px 16px; border-radius: 9px; color: var(--muted);
-  text-decoration: none; font-weight: 550; transition: .15s;
+  text-decoration: none; font-weight: 550; transition: .15s; white-space: nowrap;
 }
+@media (max-width: 420px) { .tab { padding: 7px 12px; } }
 .tab:hover { color: var(--text); }
 .tab.active { background: var(--surface); color: var(--accent); box-shadow: var(--shadow); }
 .badge {

@@ -4579,7 +4579,7 @@
     });
 
 
-    // Notes tab: create / edit / delete, expand / collapse
+    // Team Updates tab: create / edit / delete, expand / collapse
     bindRichEditor();
     resetNoteForm();
     $('#note-form').onsubmit = async (ev) => {
