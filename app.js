@@ -1507,7 +1507,15 @@
     }
     return box.innerHTML;
   }
-  function resetNoteForm() {
+  // Brings a form into view just below the pinned top bar (so the bar doesn't cover
+  // its heading). Doesn't move the page if the top of the form is already showing.
+  function scrollToForm(el) {
+    const bar = $('.topbar');
+    const barH = bar && getComputedStyle(bar).position === 'sticky' ? bar.getBoundingClientRect().height : 0;
+    const top = el.getBoundingClientRect().top;
+    if (top >= barH && top < innerHeight - 80) return;
+    window.scrollTo({ top: Math.max(0, scrollY + top - barH - 12), behavior: 'smooth' });
+  }  function resetNoteForm() {
     const f = $('#note-form');
     S.noteEditing = null;
     f.reset();
@@ -1533,7 +1541,7 @@
     $('#note-save').textContent = 'Save changes';
     $('#note-cancel').hidden = $('#note-delete').hidden = false;
     renderNotes();
-    f.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    scrollToForm(f);
     $('#note-editor').focus();
   }
 
@@ -1642,7 +1650,7 @@
     f.hidden = false;
     $('#qa-new').hidden = true;
     renderQa();
-    f.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    scrollToForm(f);
   }
   function closeQaForm() {
     S.qaEditing = null;
