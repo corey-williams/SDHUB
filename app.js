@@ -959,6 +959,8 @@
         timecardsDone: DATE_RE.test(d.settings?.timecardsDone || '') ? d.settings.timecardsDone : '',
       },
       notes: Array.isArray(d.notes) ? d.notes.filter((n) => n && n.id && DATE_RE.test(n.date || '') && typeof n.body === 'string').map((n) => ({ ...n, kind: NOTE_KINDS[n.kind] ? n.kind : 'meeting' })) : [],
+      // QA call reviews: { id, employeeId, employeeName, reviewer, incident, date, recording, scores{}, comments{}, strengths, coaching, reviewed, reviewedAt, createdBy, createdAt, updatedAt }
+      qa: Array.isArray(d.qa) ? d.qa.filter((q) => q && q.id && q.employeeId && DATE_RE.test(q.date || '')) : [],
       employees: Array.isArray(d.employees) ? d.employees : [],
       pto: Array.isArray(d.pto) ? d.pto : [],
       overrides: Array.isArray(d.overrides) ? d.overrides : [],
@@ -1329,9 +1331,11 @@
   // ---------- routing ----------
   function currentTab() {
     const t = location.hash.slice(1);
+    if (t === 'qa') return S.admin ? 'qa' : 'home'; // QA: admins and supervisors only
     return ['home', 'pto', 'notes', 'admin'].includes(t) ? t : 'home';
   }
   function showTab() {
+    $('#qa-tab').hidden = !S.admin;
     const tab = currentTab();
     $$('.tab').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
     $$('.view').forEach((v) => (v.hidden = v.id !== 'view-' + tab));
@@ -1358,6 +1362,7 @@
     renderTopbar();
     showTab();
     renderNotes();
+    renderQa();
     renderHome();
     renderCalendar();
     renderPtoForm();
@@ -1530,6 +1535,258 @@
     renderNotes();
     f.scrollIntoView({ behavior: 'smooth', block: 'start' });
     $('#note-editor').focus();
+  }
+
+  // ---------- QA: call quality reviews (admins and supervisors only) ----------
+  // Each category is rated Needs Work / Acceptable / Excellent (saved as 1–3), or N/A (0)
+  // when it didn't come up. Overall is worked out from the other ratings (not picked).
+  // Only the words are shown, never the numbers.
+  const QA_CATS = [
+    { key: 'greeting', label: 'Greeting & Verification', hint: 'Professional greeting, used their name, verified identity before account changes or password resets' },
+    { key: 'communication', label: 'Communication', hint: 'Tone, empathy, active listening, clear plain-language explanations' },
+    { key: 'troubleshooting', label: 'Troubleshooting', hint: 'Asked the right questions, accurate fix, used the knowledge base' },
+    { key: 'documentation', label: 'Documentation', hint: 'Ticket notes complete, correct category and priority, steps taken recorded' },
+    { key: 'callHandling', label: 'Call Handling', hint: 'Hold and transfer etiquette, kept control of the call, reasonable handle time' },
+    { key: 'resolution', label: 'Ownership & Resolution', hint: 'Resolved or escalated correctly, set expectations, confirmed the fix before closing' },
+    { key: 'overall', label: 'Overall Score', hint: 'Worked out from the ratings above (N/A areas are left out)', auto: true },
+  ];
+  const QA_SCORES = { 0: 'N/A', 1: 'Needs Work', 2: 'Acceptable', 3: 'Excellent' };
+  const qaName = (q) => emp(q.employeeId)?.name || q.employeeName || 'Removed person';
+  const qaPerson = (q) => emp(q.employeeId) || { name: qaName(q), color: '#94a3b8' };
+  const qaScoreTag = (n) => `<span class="tag qs qs-${n}">${QA_SCORES[n] || 'N/A'}</span>`;
+  // Average of the rated (not N/A) values, e.g. 2.4, or null. Shown as the nearest rating word.
+  const qaMean = (v) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null);
+  const qaRound = (avg) => (avg == null ? 0 : avg >= 2.5 ? 3 : avg >= 1.5 ? 2 : 1);
+  // Overall: the average of the area ratings, rounded to the nearest word.
+  const qaOverall = (scores) => qaRound(qaMean(QA_CATS.filter((c) => !c.auto).map((c) => +scores?.[c.key] || 0).filter(Boolean)));
+  const qaScore = (q, key) => (key === 'overall' ? qaOverall(q.scores) || +q.scores?.overall || 0 : +q.scores?.[key] || 0);
+  function qaAvg(list, key) {
+    return qaMean(list.map((q) => qaScore(q, key)).filter(Boolean));
+  }
+  const qaAvgTag = (avg) => qaScoreTag(qaRound(avg));
+  // Only a Needs Work overall has to be reviewed with the team member.
+  const qaNeedsReview = (q) => qaScore(q, 'overall') === 1;
+  const qaReviewDue = (q) => qaNeedsReview(q) && !q.reviewed;
+  // The form's Overall Score, updated as ratings are picked.
+  function updateQaOverall() {
+    const f = $('#qa-form');
+    const scores = {};
+    for (const c of QA_CATS) if (!c.auto) scores[c.key] = +(f.querySelector(`input[name="qs-${c.key}"]:checked`)?.value || 0);
+    const n = qaOverall(scores);
+    $('#qa-overall-out').innerHTML = n ? qaScoreTag(n) : '<span class="muted small">Rate at least one area above</span>';
+    // "Reviewed with the team member" is only offered for Needs Work.
+    $('#qa-reviewed-row').hidden = n !== 1;
+  }
+  // Who can be picked as "Completed By": the admin and every supervisor.
+  function qaReviewers() {
+    return [...new Set([adminName() || 'Admin', ...S.employees.filter((e) => e.supervisor).map((e) => e.name)])];
+  }
+  // People grouped by region, for the person pickers.
+  function qaPeopleOptions(extra = []) {
+    let opts = '';
+    for (const r of regionTabs()) {
+      const list = S.employees.filter((e) => regionOf(e) === r);
+      if (list.length) opts += `<optgroup label="${esc(regionLabel(r))}">${list.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</optgroup>`;
+    }
+    if (extra.length) opts += `<optgroup label="No longer on the team">${extra.map((q) => `<option value="${esc(q.employeeId)}">${esc(qaName(q))}</option>`).join('')}</optgroup>`;
+    return opts;
+  }
+  const qaText = (s) => esc(s || '').replace(/\n/g, '<br>');
+  const qaLinkOk = (u) => /^https?:\/\/\S+$/i.test(u || '');
+
+  // The category rows in the form are built once.
+  function buildQaCats() {
+    $('#qa-cats').innerHTML = QA_CATS.map((c) => `<div class="qa-cat${c.auto ? ' overall' : ''}">
+        <div class="qa-cat-head">
+          <div class="qa-cat-label"><b>${esc(c.label)}</b><span class="muted small">${esc(c.hint)}</span></div>
+          ${c.auto ? `<div class="qa-auto" id="qa-overall-out" aria-live="polite"></div>` : `<div class="qa-scale" role="radiogroup" aria-label="${esc(c.label)}">
+            ${[0, 1, 2, 3].map((n) => `<label class="qs-${n}"><input type="radio" name="qs-${c.key}" value="${n}" /><span>${QA_SCORES[n]}</span></label>`).join('')}
+          </div>`}
+        </div>
+        <textarea name="qc-${c.key}" rows="2" maxlength="1000" placeholder="Comments" aria-label="${esc(c.label)} comments"></textarea>
+      </div>`).join('');
+  }
+
+  function openQaForm(id = null) {
+    if (!S.admin) return;
+    const f = $('#qa-form');
+    const q = id ? S.data.qa.find((x) => x.id === id) : null;
+    if (id && !q) return;
+    S.qaEditing = id;
+    f.reset();
+    f.qaEmp.innerHTML = `<option value="" disabled>Choose a person…</option>` + qaPeopleOptions(q && !emp(q.employeeId) ? [q] : []);
+    f.qaEmp.value = q ? q.employeeId : S.employees.some((e) => e.id === S.qaFilter) ? S.qaFilter : '';
+    const me = actorName();
+    const by = qaReviewers();
+    if (!by.includes(me)) by.unshift(me);
+    if (q?.reviewer && !by.includes(q.reviewer)) by.push(q.reviewer);
+    f.qaBy.innerHTML = by.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+    f.qaBy.value = q ? q.reviewer : me;
+    f.qaIncident.value = q?.incident || '';
+    f.qaDate.value = q?.date || ymd(new Date());
+    f.qaLink.value = q?.recording || '';
+    for (const c of QA_CATS) {
+      if (c.auto) { f.elements['qc-' + c.key].value = q?.comments?.[c.key] || ''; continue; }
+      const v = q ? +q.scores?.[c.key] || 0 : 0;
+      const r = f.querySelector(`input[name="qs-${c.key}"][value="${v}"]`);
+      if (r) r.checked = true;
+      f.elements['qc-' + c.key].value = q?.comments?.[c.key] || '';
+    }
+    f.qaStrengths.value = q?.strengths || '';
+    f.qaCoaching.value = q?.coaching || '';
+    f.qaReviewed.checked = !!q?.reviewed;
+    updateQaOverall();
+    $('#qa-form-title').textContent = q ? `Edit QA · ${qaName(q)}` : 'New QA';
+    $('#qa-save').textContent = q ? 'Save changes' : 'Save QA';
+    $('#qa-delete').hidden = !q;
+    f.hidden = false;
+    $('#qa-new').hidden = true;
+    renderQa();
+    f.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  function closeQaForm() {
+    S.qaEditing = null;
+    $('#qa-form').hidden = true;
+    $('#qa-new').hidden = false;
+  }
+  async function saveQa(f) {
+    if (!S.admin) return;
+    const id = S.qaEditing;
+    const old = id ? S.data.qa.find((x) => x.id === id) : null;
+    const employeeId = f.qaEmp.value;
+    const person = S.employees.find((e) => e.id === employeeId);
+    if (!person && !(old && old.employeeId === employeeId)) return toast('Pick the team member', true);
+    const date = f.qaDate.value;
+    if (!DATE_RE.test(date)) return toast('Pick the call date', true);
+    const recording = f.qaLink.value.trim();
+    if (recording && !qaLinkOk(recording)) return toast('The recording link should start with https://', true);
+    const scores = {}, comments = {};
+    for (const c of QA_CATS) {
+      const v = +(f.querySelector(`input[name="qs-${c.key}"]:checked`)?.value || 0);
+      if (!c.auto) scores[c.key] = v;
+      const t = f.elements['qc-' + c.key].value.trim().slice(0, 1000);
+      if (t) comments[c.key] = t;
+    }
+    scores.overall = qaOverall(scores);
+    if (!scores.overall) return toast('Rate at least one area', true);
+    const now = new Date().toISOString();
+    const reviewed = scores.overall === 1 && f.qaReviewed.checked;
+    const rec = {
+      employeeId,
+      employeeName: person?.name || old?.employeeName || '',
+      reviewer: f.qaBy.value.slice(0, 60),
+      incident: f.qaIncident.value.trim().slice(0, 40),
+      date,
+      recording: recording.slice(0, 2000),
+      scores,
+      comments,
+      strengths: f.qaStrengths.value.trim().slice(0, 2000),
+      coaching: f.qaCoaching.value.trim().slice(0, 2000),
+      reviewed,
+      reviewedAt: reviewed ? (old?.reviewed && old.reviewedAt) || now : '',
+    };
+    const newId = uid();
+    const ok = await mutate((d) => {
+      d.qa = d.qa || [];
+      if (id) Object.assign(findIn(d.qa, id, 'QA'), rec, { updatedAt: now });
+      else d.qa.push({ id: newId, ...rec, createdBy: actorName(), createdAt: now, updatedAt: now });
+    }, id ? 'QA updated' : 'QA saved');
+    if (ok) {
+      S.qaOpen.add(id || newId);
+      closeQaForm();
+      renderQa();
+    }
+  }
+  async function deleteQa(id) {
+    const q = S.data.qa.find((x) => x.id === id);
+    if (!q || !S.admin) return;
+    if (!(await confirmBox('Delete QA?', `This removes the QA for ${qaName(q)} on ${fmtDate(q.date, { weekday: 'short', month: 'short', day: 'numeric' })}. It can't be undone here (OneDrive version history still has it).`, 'Delete'))) return;
+    const ok = await mutate((d) => { d.qa = (d.qa || []).filter((x) => x.id !== id); }, 'QA deleted');
+    if (ok && S.qaEditing === id) closeQaForm();
+    if (ok) renderQa();
+  }
+  async function markQaReviewed(id) {
+    const now = new Date().toISOString();
+    await mutate((d) => { Object.assign(findIn(d.qa || [], id, 'QA'), { reviewed: true, reviewedAt: now }); }, 'Marked as reviewed');
+  }
+
+  function renderQa() {
+    if (!S.data) return;
+    $('#qa-tab').hidden = !S.admin;
+    if (!S.admin) {
+      if (!$('#qa-form').hidden) closeQaForm();
+      $('#qa-list').innerHTML = $('#qa-summary').innerHTML = '';
+      return;
+    }
+    S.qaOpen = S.qaOpen || new Set();
+    const all = [...(S.data.qa || [])].sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || ''));
+    // Person filter: everyone on the team, plus anyone removed who still has QAs.
+    const gone = [...new Map(all.filter((q) => !S.employees.some((e) => e.id === q.employeeId)).map((q) => [q.employeeId, q])).values()];
+    const sel = $('#qa-person');
+    if (S.qaFilter && !S.employees.some((e) => e.id === S.qaFilter) && !gone.some((q) => q.employeeId === S.qaFilter)) S.qaFilter = '';
+    sel.innerHTML = `<option value="">Everyone</option>` + qaPeopleOptions(gone);
+    sel.value = S.qaFilter || '';
+    // Search: every word must appear in the name, incident #, reviewer, date or any comment.
+    const terms = (S.qaQuery || '').toLowerCase().split(/\s+/).filter(Boolean);
+    const hay = (q) => [qaName(q), q.incident, q.reviewer, q.date, fmtDate(q.date, { month: 'long', day: 'numeric', year: 'numeric' }), q.strengths, q.coaching, ...Object.values(q.comments || {})].join(' ').toLowerCase();
+    const mine = S.qaFilter ? all.filter((q) => q.employeeId === S.qaFilter) : all;
+    const list = terms.length ? mine.filter((q) => terms.every((t) => hay(q).includes(t))) : mine;
+    $('#qa-sub').textContent = !all.length ? '' : list.length === all.length ? `${all.length} review${all.length === 1 ? '' : 's'}` : `Showing ${list.length} of ${all.length} reviews`;
+
+    // One person picked: their averages, so trends are easy to spot.
+    if (S.qaFilter && mine.length) {
+      const last = mine[0];
+      const notReviewed = mine.filter(qaReviewDue).length;
+      $('#qa-summary').innerHTML = `<div class="qa-summary">
+          <div class="qa-sum-head">${avatar(qaPerson(last))}<div><b>${esc(qaName(last))}</b><span class="muted small">${mine.length} QA${mine.length === 1 ? '' : 's'} · last on ${esc(fmtDate(last.date, { month: 'short', day: 'numeric', year: 'numeric' }))}${notReviewed ? ` · <span class="warn-text">${notReviewed} Needs Work not reviewed with them yet</span>` : ''}</span></div></div>
+          <div class="qa-avgs">${QA_CATS.map((c) => `<div class="qa-avg${c.auto ? ' overall' : ''}"><span>${esc(c.label)}</span>${qaAvgTag(qaAvg(mine, c.key))}</div>`).join('')}</div>
+        </div>`;
+    } else $('#qa-summary').innerHTML = '';
+
+    if (!all.length) {
+      $('#qa-list').innerHTML = `<div class="empty-big">No QAs yet. Click <b>New QA</b> to add the first one.</div>`;
+      return;
+    }
+    if (!list.length) {
+      $('#qa-list').innerHTML = `<div class="empty-big">${terms.length ? `No QAs match “${esc(S.qaQuery.trim())}”.` : 'No QAs for this person yet.'}</div>`;
+      return;
+    }
+    const thisYear = String(new Date().getFullYear());
+    $('#qa-list').innerHTML = list
+      .map((q) => {
+        const open = terms.length ? true : S.qaOpen.has(q.id);
+        const p = qaPerson(q);
+        const when = fmtDate(q.date, { weekday: 'short', month: 'short', day: 'numeric', year: q.date.slice(0, 4) === thisYear ? undefined : 'numeric' });
+        const edited = q.updatedAt && q.updatedAt !== q.createdAt ? ` · edited ${new Date(q.updatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : '';
+        const reviewedOn = q.reviewedAt ? ` ${new Date(q.reviewedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : '';
+        return `<article class="qa-item${open ? ' open' : ''}${S.qaEditing === q.id ? ' editing' : ''}">
+          <button type="button" class="qa-head" data-qa-toggle="${esc(q.id)}" aria-expanded="${open}">
+            ${avatar(p)}
+            <span class="qa-who"><b>${markTerms(esc(qaName(q)), terms)}</b><span class="muted small">${esc(when)}${q.incident ? ` · ${markTerms(esc(q.incident), terms)}` : ''} · by ${markTerms(esc(whoLabel(q.reviewer) || q.reviewer || ''), terms)}</span></span>
+            ${qaReviewDue(q) ? '<span class="tag pending qa-todo">Review needed</span>' : ''}
+            ${qaScoreTag(qaScore(q, 'overall'))}
+            <svg class="nt-chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          ${open ? `<div class="qa-body">
+            <div class="qa-meta">
+              <span>Completed by <b>${esc(q.reviewer || '')}</b></span>
+              ${q.incident ? `<span>Incident <b>${markTerms(esc(q.incident), terms)}</b></span>` : ''}
+              ${qaLinkOk(q.recording) ? `<a href="${esc(q.recording)}" target="_blank" rel="noopener noreferrer">Call recording ↗</a>` : '<span class="muted">No recording link</span>'}
+              ${qaNeedsReview(q) ? `<span class="${q.reviewed ? 'ok-text' : 'warn-text'}">${q.reviewed ? `✓ Reviewed with them${esc(reviewedOn)}` : 'Needs Work: must be reviewed with them'}</span>` : ''}
+            </div>
+            <div class="qa-scores">${QA_CATS.map((c) => `<div class="qa-score-row${c.auto ? ' overall' : ''}">
+                <span class="qa-cat-name">${esc(c.label)}</span>${qaScoreTag(qaScore(q, c.key))}
+                <div class="qa-comment${q.comments?.[c.key] ? '' : ' empty'}">${q.comments?.[c.key] ? markTerms(qaText(q.comments[c.key]), terms) : '<span class="muted">—</span>'}</div>
+              </div>`).join('')}</div>
+            ${q.strengths ? `<div class="qa-block"><b>Strengths</b><div>${markTerms(qaText(q.strengths), terms)}</div></div>` : ''}
+            ${q.coaching ? `<div class="qa-block"><b>Coaching / next steps</b><div>${markTerms(qaText(q.coaching), terms)}</div></div>` : ''}
+            <div class="nt-meta"><span class="muted small">${q.createdBy ? `Added by ${esc(whoLabel(q.createdBy))}` : ''}${esc(edited)}</span>
+              <span>${!qaReviewDue(q) ? '' : `<button type="button" class="btn ghost xs" data-qa-reviewed="${esc(q.id)}">Mark reviewed</button> `}<button type="button" class="btn ghost xs" data-qa-edit="${esc(q.id)}">Edit</button> <button type="button" class="btn ghost xs danger-text" data-qa-del="${esc(q.id)}">Delete</button></span>
+            </div>
+          </div>` : ''}
+        </article>`;
+      })
+      .join('');
   }
 
   // ---------- rich text for notes ----------
@@ -4629,6 +4886,33 @@
     });
     $('#notes-expand').onclick = () => { S.notesOpen = new Set(S.data.notes.map((n) => n.id)); renderNotes(); };
     $('#notes-collapse').onclick = () => { S.notesOpen = new Set(); renderNotes(); };
+
+    // QA tab
+    buildQaCats();
+    $('#qa-cats').addEventListener('change', updateQaOverall);
+    $('#qa-new').onclick = () => openQaForm();
+    $('#qa-cancel').onclick = () => { closeQaForm(); renderQa(); };
+    $('#qa-delete').onclick = () => S.qaEditing && deleteQa(S.qaEditing);
+    $('#qa-form').onsubmit = (ev) => { ev.preventDefault(); saveQa(ev.target); };
+    $('#qa-person').onchange = (ev) => { S.qaFilter = ev.target.value; renderQa(); };
+    $('#qa-search').addEventListener('input', (ev) => { S.qaQuery = ev.target.value; renderQa(); });
+    $('#qa-search').addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') { ev.target.value = ''; S.qaQuery = ''; renderQa(); }
+    });
+    $('#qa-list').addEventListener('click', (ev) => {
+      const t = ev.target.closest('[data-qa-toggle]');
+      if (t) {
+        const id = t.dataset.qaToggle;
+        S.qaOpen.has(id) ? S.qaOpen.delete(id) : S.qaOpen.add(id);
+        return renderQa();
+      }
+      const e = ev.target.closest('[data-qa-edit]');
+      if (e) return openQaForm(e.dataset.qaEdit);
+      const x = ev.target.closest('[data-qa-del]');
+      if (x) return deleteQa(x.dataset.qaDel);
+      const r = ev.target.closest('[data-qa-reviewed]');
+      if (r) markQaReviewed(r.dataset.qaReviewed);
+    });
 
     // holidays
     $('#hol-prev').onclick = () => { S.holYear = (S.holYear || new Date().getFullYear()) - 1; renderHolidays(); };
