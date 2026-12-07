@@ -1710,6 +1710,87 @@
     await mutate((d) => { Object.assign(findIn(d.qa || [], id, 'QA'), { reviewed: true, reviewedAt: now }); }, 'Marked as reviewed');
   }
 
+  // ---------- QA email ----------
+  // Opens the signed-in person's email app (e.g. Outlook) with the review written out
+  // as readable text, addressed to the team member. Nothing is sent until they press Send.
+  function qaEmailParts(q) {
+    const e = emp(q.employeeId);
+    const first = firstName(qaName(q));
+    const when = fmtDate(q.date, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+    const rated = QA_CATS.filter((c) => !c.auto && qaScore(q, c.key));
+    return {
+      to: e?.email || '',
+      subject: `QA review: ${qaName(q)}, ${fmtDate(q.date, { month: 'short', day: 'numeric', year: 'numeric' })}${q.incident ? ` (${q.incident})` : ''}`,
+      first,
+      when,
+      rated,
+      overall: QA_SCORES[qaScore(q, 'overall')] || 'N/A',
+      followUp: qaReviewDue(q),
+      signer: whoLabel(actorName()),
+    };
+  }
+  function qaEmailText(q) {
+    const p = qaEmailParts(q);
+    const L = [`Hi ${p.first},`, '', `Here is your QA review for the call on ${p.when}.`, ''];
+    if (q.incident) L.push(`Incident: ${q.incident}`);
+    L.push(`Completed by: ${q.reviewer || ''}`);
+    if (qaLinkOk(q.recording)) L.push(`Call recording: ${q.recording}`);
+    L.push('', `OVERALL: ${p.overall}`);
+    if (q.comments?.overall) L.push(q.comments.overall);
+    L.push('', 'RATINGS');
+    for (const c of p.rated) {
+      L.push(`- ${c.label}: ${QA_SCORES[qaScore(q, c.key)]}`);
+      if (q.comments?.[c.key]) L.push(...q.comments[c.key].split('\n').map((s) => `    ${s}`));
+    }
+    if (q.strengths) L.push('', 'STRENGTHS', q.strengths);
+    if (q.coaching) L.push('', 'COACHING / NEXT STEPS', q.coaching);
+    if (p.followUp) L.push('', "Let's find a time to go over this review together.");
+    L.push('', 'Thanks,', p.signer);
+    return L.join('\r\n');
+  }
+  // The same review as a formatted table, for pasting into Outlook when it's too long for a link.
+  function qaEmailHtml(q) {
+    const p = qaEmailParts(q);
+    const color = { 1: ['#fdecec', '#b91c1c'], 2: ['#fef3c7', '#b45309'], 3: ['#dcfce7', '#047857'] };
+    const pill = (n) => `<span style="background:${color[n]?.[0] || '#f1f5f9'};color:${color[n]?.[1] || '#475569'};padding:2px 10px;border-radius:10px;font-weight:600">${esc(QA_SCORES[n] || 'N/A')}</span>`;
+    const txt = (s) => esc(s || '').replace(/\n/g, '<br>');
+    const cell = 'padding:6px 10px;border-bottom:1px solid #e2e8f0;vertical-align:top';
+    return `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#1e293b">
+      <p>Hi ${esc(p.first)},</p>
+      <p>Here is your QA review for the call on ${esc(p.when)}.</p>
+      <p>${q.incident ? `<b>Incident:</b> ${esc(q.incident)}<br>` : ''}<b>Completed by:</b> ${esc(q.reviewer || '')}${qaLinkOk(q.recording) ? `<br><b>Call recording:</b> <a href="${esc(q.recording)}">${esc(q.recording)}</a>` : ''}</p>
+      <table style="border-collapse:collapse;border:1px solid #e2e8f0;min-width:420px">
+        ${p.rated.map((c) => `<tr><td style="${cell};font-weight:600">${esc(c.label)}</td><td style="${cell}">${pill(qaScore(q, c.key))}</td><td style="${cell}">${txt(q.comments?.[c.key])}</td></tr>`).join('')}
+        <tr style="background:#f8fafc"><td style="${cell};font-weight:700">Overall</td><td style="${cell}">${pill(qaScore(q, 'overall'))}</td><td style="${cell}">${txt(q.comments?.overall)}</td></tr>
+      </table>
+      ${q.strengths ? `<p><b>Strengths</b><br>${txt(q.strengths)}</p>` : ''}
+      ${q.coaching ? `<p><b>Coaching / next steps</b><br>${txt(q.coaching)}</p>` : ''}
+      ${p.followUp ? "<p>Let's find a time to go over this review together.</p>" : ''}
+      <p>Thanks,<br>${esc(p.signer)}</p>
+    </div>`;
+  }
+  async function emailQa(id) {
+    const q = S.data.qa.find((x) => x.id === id);
+    if (!q || !S.admin) return;
+    const p = qaEmailParts(q);
+    const text = qaEmailText(q);
+    const link = (body) => `mailto:${encodeURIComponent(p.to)}?subject=${encodeURIComponent(p.subject)}&body=${encodeURIComponent(body)}`;
+    let url = link(text);
+    // Some email apps cut off long links. Then copy the review and paste it in instead.
+    if (url.length > 1900) {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([qaEmailHtml(q)], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]);
+      } catch {
+        await navigator.clipboard.writeText(text).catch(() => {});
+      }
+      url = link(`Hi ${p.first},\r\n\r\n(Press Ctrl+V here to paste the QA review.)\r\n`);
+      toast('The review is copied. Press Ctrl+V in the email to paste it.');
+    } else if (!p.to) toast(`No email on file for ${qaName(q)}. Add it in Admin, or type it in the email.`, true);
+    const a = document.createElement('a');
+    a.href = url;
+    a.click();
+  }
+
   function renderQa() {
     if (!S.data) return;
     $('#qa-tab').hidden = !S.admin;
@@ -1781,7 +1862,7 @@
             ${q.strengths ? `<div class="qa-block"><b>Strengths</b><div>${markTerms(qaText(q.strengths), terms)}</div></div>` : ''}
             ${q.coaching ? `<div class="qa-block"><b>Coaching / next steps</b><div>${markTerms(qaText(q.coaching), terms)}</div></div>` : ''}
             <div class="nt-meta"><span class="muted small">${q.createdBy ? `Added by ${esc(whoLabel(q.createdBy))}` : ''}${esc(edited)}</span>
-              <span>${!qaReviewDue(q) ? '' : `<button type="button" class="btn ghost xs" data-qa-reviewed="${esc(q.id)}">Mark reviewed</button> `}<button type="button" class="btn ghost xs" data-qa-edit="${esc(q.id)}">Edit</button> <button type="button" class="btn ghost xs danger-text" data-qa-del="${esc(q.id)}">Delete</button></span>
+              <span>${!qaReviewDue(q) ? '' : `<button type="button" class="btn ghost xs" data-qa-reviewed="${esc(q.id)}">Mark reviewed</button> `}<button type="button" class="btn ghost xs" data-qa-email="${esc(q.id)}" title="${esc(emp(q.employeeId)?.email ? `Email this review to ${emp(q.employeeId).email}` : 'Email this review (no email on file)')}">Email</button> <button type="button" class="btn ghost xs" data-qa-edit="${esc(q.id)}">Edit</button> <button type="button" class="btn ghost xs danger-text" data-qa-del="${esc(q.id)}">Delete</button></span>
             </div>
           </div>` : ''}
         </article>`;
@@ -4911,7 +4992,9 @@
       const x = ev.target.closest('[data-qa-del]');
       if (x) return deleteQa(x.dataset.qaDel);
       const r = ev.target.closest('[data-qa-reviewed]');
-      if (r) markQaReviewed(r.dataset.qaReviewed);
+      if (r) return markQaReviewed(r.dataset.qaReviewed);
+      const m = ev.target.closest('[data-qa-email]');
+      if (m) emailQa(m.dataset.qaEmail);
     });
 
     // holidays
