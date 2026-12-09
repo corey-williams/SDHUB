@@ -1252,3 +1252,10 @@ dialog form, dialog .dialog-body { padding: 22px; display: flex; flex-direction:
   /* Four tabs (QA showing): drop the icons so they fit on a phone. */
   .tabs:has(#qa-tab:not([hidden])) .tab svg { display: none; }
 }
+/* QA: notes from the review with the team member */
+.qa-reviewed-row { display: flex; flex-direction: column; gap: 10px; }
+.qarev-dialog { width: min(520px, calc(100vw - 24px)); }
+.qarev-dialog form { display: flex; flex-direction: column; gap: 14px; }
+.qarev-dialog textarea { width: 100%; }
+.qa-revnotes { border-left: 3px solid var(--ok-text); padding-left: 10px; }
+.qa-revnotes > span { display: block; margin-bottom: 2px; }

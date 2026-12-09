@@ -1582,8 +1582,9 @@
     for (const c of QA_CATS) if (!c.auto) scores[c.key] = +(f.querySelector(`input[name="qs-${c.key}"]:checked`)?.value || 0);
     const n = qaOverall(scores);
     $('#qa-overall-out').innerHTML = n ? qaScoreTag(n) : '<span class="muted small">Rate at least one area above</span>';
-    // "Reviewed with the team member" is only offered for Needs Work.
+    // "Reviewed with the team member" is only offered for Needs Work; their notes once it's ticked.
     $('#qa-reviewed-row').hidden = n !== 1;
+    $('#qa-revnotes-row').hidden = n !== 1 || !f.qaReviewed.checked;
   }
   // Who can be picked as "Completed By": the admin and every supervisor.
   function qaReviewers() {
@@ -1643,6 +1644,7 @@
     f.qaStrengths.value = q?.strengths || '';
     f.qaCoaching.value = q?.coaching || '';
     f.qaReviewed.checked = !!q?.reviewed;
+    f.qaReviewNotes.value = q?.reviewNotes || '';
     updateQaOverall();
     $('#qa-form-title').textContent = q ? `Edit QA · ${qaName(q)}` : 'New QA';
     $('#qa-save').textContent = q ? 'Save changes' : 'Save QA';
@@ -1692,6 +1694,8 @@
       coaching: f.qaCoaching.value.trim().slice(0, 2000),
       reviewed,
       reviewedAt: reviewed ? (old?.reviewed && old.reviewedAt) || now : '',
+      reviewedBy: reviewed ? (old?.reviewed && old.reviewedBy) || actorName() : '',
+      reviewNotes: reviewed ? f.qaReviewNotes.value.trim().slice(0, 2000) : '',
     };
     const newId = uid();
     const ok = await mutate((d) => {
@@ -1713,9 +1717,33 @@
     if (ok && S.qaEditing === id) closeQaForm();
     if (ok) renderQa();
   }
-  async function markQaReviewed(id) {
+  // "Mark reviewed" asks for the team member's notes from the conversation, then saves them on the QA.
+  function markQaReviewed(id) {
+    const q = S.data.qa.find((x) => x.id === id);
+    if (!q || !S.admin) return;
+    S.qaReviewing = id;
+    const f = $('#qarev-form');
+    f.reset();
+    f.qarevNotes.value = q.reviewNotes || '';
+    $('#qarev-sub').textContent = `${qaName(q)} · QA from ${fmtDate(q.date, { month: 'short', day: 'numeric', year: 'numeric' })}${q.incident ? ` · ${q.incident}` : ''}`;
+    $('#qarev-dialog').showModal();
+    f.qarevNotes.focus();
+  }
+  async function saveQaReview(f) {
+    const id = S.qaReviewing;
+    if (!id || !S.admin) return;
+    const notes = f.qarevNotes.value.trim().slice(0, 2000);
     const now = new Date().toISOString();
-    await mutate((d) => { Object.assign(findIn(d.qa || [], id, 'QA'), { reviewed: true, reviewedAt: now }); }, 'Marked as reviewed');
+    const by = actorName();
+    const ok = await mutate((d) => {
+      Object.assign(findIn(d.qa || [], id, 'QA'), { reviewed: true, reviewedAt: now, reviewedBy: by, reviewNotes: notes });
+    }, 'Marked as reviewed');
+    if (ok) {
+      S.qaReviewing = null;
+      S.qaOpen.add(id);
+      $('#qarev-dialog').close();
+      renderQa();
+    }
   }
 
   // ---------- QA email ----------
@@ -1752,6 +1780,7 @@
     }
     if (q.strengths) L.push('', 'STRENGTHS', q.strengths);
     if (q.coaching) L.push('', 'COACHING / NEXT STEPS', q.coaching);
+    if (q.reviewed && q.reviewNotes) L.push('', 'NOTES FROM OUR REVIEW', q.reviewNotes);
     if (p.followUp) L.push('', "Let's find a time to go over this review together.");
     L.push('', 'Thanks,', p.signer);
     return L.join('\r\n');
@@ -1773,6 +1802,7 @@
       </table>
       ${q.strengths ? `<p><b>Strengths</b><br>${txt(q.strengths)}</p>` : ''}
       ${q.coaching ? `<p><b>Coaching / next steps</b><br>${txt(q.coaching)}</p>` : ''}
+      ${q.reviewed && q.reviewNotes ? `<p><b>Notes from our review</b><br>${txt(q.reviewNotes)}</p>` : ''}
       ${p.followUp ? "<p>Let's find a time to go over this review together.</p>" : ''}
       <p>Thanks,<br>${esc(p.signer)}</p>
     </div>`;
@@ -1782,7 +1812,7 @@
     if (!q || !S.admin) return;
     const p = qaEmailParts(q);
     const text = qaEmailText(q);
-    const link = (body) => `mailto:${encodeURIComponent(p.to)}?subject=${encodeURIComponent(p.subject)}&body=${encodeURIComponent(body)}`;
+    const link = (body) => `mailto:${encodeURIComponent(p.to)}?subject=${encodeURIComponent(p.subject)}${body ? `&body=${encodeURIComponent(body)}` : ''}`;
     let url = link(text);
     // Some email apps cut off long links. Then copy the review and paste it in instead.
     if (url.length > 1900) {
@@ -1791,8 +1821,9 @@
       } catch {
         await navigator.clipboard.writeText(text).catch(() => {});
       }
-      url = link(`Hi ${p.first},\r\n\r\n(Press Ctrl+V here to paste the QA review.)\r\n`);
-      toast('The review is copied. Press Ctrl+V in the email to paste it.');
+      // The email opens empty: the copied review already starts with "Hi …".
+      url = link('');
+      toast('The review is copied. Click in the email and press Ctrl+V to paste it.');
     } else if (!p.to) toast(`No email on file for ${qaName(q)}. Add it in Admin, or type it in the email.`, true);
     const a = document.createElement('a');
     a.href = url;
@@ -1817,7 +1848,7 @@
     sel.value = S.qaFilter || '';
     // Search: every word must appear in the name, incident #, reviewer, date or any comment.
     const terms = (S.qaQuery || '').toLowerCase().split(/\s+/).filter(Boolean);
-    const hay = (q) => [qaName(q), q.incident, q.reviewer, q.date, fmtDate(q.date, { month: 'long', day: 'numeric', year: 'numeric' }), q.strengths, q.coaching, ...Object.values(q.comments || {})].join(' ').toLowerCase();
+    const hay = (q) => [qaName(q), q.incident, q.reviewer, q.date, fmtDate(q.date, { month: 'long', day: 'numeric', year: 'numeric' }), q.strengths, q.coaching, q.reviewNotes, ...Object.values(q.comments || {})].join(' ').toLowerCase();
     const mine = S.qaFilter ? all.filter((q) => q.employeeId === S.qaFilter) : all;
     const list = terms.length ? mine.filter((q) => terms.every((t) => hay(q).includes(t))) : mine;
     $('#qa-sub').textContent = !all.length ? '' : list.length === all.length ? `${all.length} review${all.length === 1 ? '' : 's'}` : `Showing ${list.length} of ${all.length} reviews`;
@@ -1869,6 +1900,7 @@
               </div>`).join('')}</div>
             ${q.strengths ? `<div class="qa-block"><b>Strengths</b><div>${markTerms(qaText(q.strengths), terms)}</div></div>` : ''}
             ${q.coaching ? `<div class="qa-block"><b>Coaching / next steps</b><div>${markTerms(qaText(q.coaching), terms)}</div></div>` : ''}
+            ${q.reviewed && q.reviewNotes ? `<div class="qa-block qa-revnotes"><b>Notes from the team member</b><span class="muted small">${esc([q.reviewedBy ? `Reviewed by ${whoLabel(q.reviewedBy)}` : 'Reviewed', reviewedOn.trim()].filter(Boolean).join(' · '))}</span><div>${markTerms(qaText(q.reviewNotes), terms)}</div></div>` : ''}
             <div class="nt-meta"><span class="muted small">${q.createdBy ? `Added by ${esc(whoLabel(q.createdBy))}` : ''}${esc(edited)}</span>
               <span>${!qaReviewDue(q) ? '' : `<button type="button" class="btn ghost xs" data-qa-reviewed="${esc(q.id)}">Mark reviewed</button> `}<button type="button" class="btn ghost xs" data-qa-email="${esc(q.id)}" title="${esc(emp(q.employeeId)?.email ? `Email this review to ${emp(q.employeeId).email}` : 'Email this review (no email on file)')}">Email</button> <button type="button" class="btn ghost xs" data-qa-edit="${esc(q.id)}">Edit</button> <button type="button" class="btn ghost xs danger-text" data-qa-del="${esc(q.id)}">Delete</button></span>
             </div>
@@ -4979,6 +5011,9 @@
     // QA tab
     buildQaCats();
     $('#qa-cats').addEventListener('change', updateQaOverall);
+    $('#qa-form').qaReviewed.addEventListener('change', updateQaOverall);
+    $$('#qarev-dialog [data-close]').forEach((b) => (b.onclick = () => $('#qarev-dialog').close()));
+    $('#qarev-form').onsubmit = (ev) => { ev.preventDefault(); saveQaReview(ev.target); };
     $('#qa-new').onclick = () => openQaForm();
     $('#qa-cancel').onclick = () => { closeQaForm(); renderQa(); };
     $('#qa-delete').onclick = () => S.qaEditing && deleteQa(S.qaEditing);
