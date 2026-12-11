@@ -227,7 +227,7 @@
     return best;
   }
   // On a full-day holiday nobody works unless an admin adjusted their hours or
-  // added a shift for that day. On a half day, shifts end at closing time.
+  // added a shift for that day. When closing early (saved as kind 'half'), shifts end at closing time.
   function effectiveShift(e, dateStr, dow = parseYmd(dateStr).getDay()) {
     const base = e.schedule[dow];
     const hol = holidayOn(dateStr);
@@ -293,7 +293,7 @@
     return holidaysOn(dateStr)[0] || null;
   }
   function holidayLabel(h) {
-    return h.kind === 'half' ? `Half day, closes at ${fmtTime(h.closesAt || '12:00')}` : 'Office closed';
+    return h.kind === 'half' ? `Closing early at ${fmtTime(h.closesAt || '12:00')}` : 'Office closed';
   }
   function ruleLabel(r) {
     if (r.type === 'fixed') return `Every ${MONTHS[r.month - 1]} ${r.day}${r.observe ? ' (weekday observed)' : ''}`;
@@ -661,7 +661,7 @@
     const s = toMin(c.start);
     let e = toMin(c.end);
     if (e <= s) e += 1440;
-    if (hol) e = Math.min(e, toMin(hol.closesAt || '12:00')); // half day: only until closing
+    if (hol) e = Math.min(e, toMin(hol.closesAt || '12:00')); // closing early: only until closing time
     return e > s ? { s, e } : null;
   }
   function fmtWindow(w) {
@@ -723,6 +723,39 @@
       }
     }
     if (hits.length) toast(`Heads up, no coverage in ${hits.slice(0, 4).join('; ')}`, 'warn');
+  }
+
+  // Dismissed coverage alerts: { 'YYYY-MM-DD': { Region: [[from, to], ...] } } (minutes).
+  // A gap stays hidden only while it's inside what was dismissed, so a new or
+  // bigger gap that day shows again. Shared, so it's dismissed for everyone.
+  function gapDismissed(ds, region, gaps) {
+    const d = S.data?.settings.covDismissed?.[ds]?.[region];
+    return !!d && gaps.length > 0 && gaps.every((g) => d.some(([a, b]) => g.from >= a && g.to <= b));
+  }
+  async function dismissGap(ds, region, undo = false) {
+    if (!S.admin) return;
+    const gaps = regionGaps(ds).find((x) => x.region === region)?.gaps || [];
+    await mutate((d) => {
+      const all = (d.settings.covDismissed = d.settings.covDismissed || {});
+      if (undo) {
+        if (all[ds]) delete all[ds][region];
+        if (all[ds] && !Object.keys(all[ds]).length) delete all[ds];
+      } else (all[ds] = all[ds] || {})[region] = gaps.map((g) => [g.from, g.to]);
+    }, undo ? 'Coverage alert shown again' : `Coverage alert dismissed for ${region} on ${fmtDate(ds, { weekday: 'short', month: 'short', day: 'numeric' })}`);
+  }
+  // Keeps dismissals from a week ago onward, for known regions only.
+  function normCovDismissed(v) {
+    const out = {};
+    const keep = addDays(ymd(new Date()), -7);
+    for (const [ds, regs] of Object.entries(v && typeof v === 'object' ? v : {})) {
+      if (!DATE_RE.test(ds) || ds < keep || !regs || typeof regs !== 'object') continue;
+      for (const [r, spans] of Object.entries(regs)) {
+        if (!REGIONS.includes(r) || !Array.isArray(spans)) continue;
+        const ok = spans.filter((s) => Array.isArray(s) && s.length === 2 && s.every(Number.isFinite) && s[0] < s[1]);
+        if (ok.length) (out[ds] = out[ds] || {})[r] = ok;
+      }
+    }
+    return out;
   }
 
   // Typical hours to suggest when adding a shift on a day off.
@@ -957,6 +990,7 @@
         ptoMax: normPtoMax(d.settings?.ptoMax),
         // The last Monday whose timecards reminder was completed.
         timecardsDone: DATE_RE.test(d.settings?.timecardsDone || '') ? d.settings.timecardsDone : '',
+        covDismissed: normCovDismissed(d.settings?.covDismissed),
       },
       notes: Array.isArray(d.notes) ? d.notes.filter((n) => n && n.id && DATE_RE.test(n.date || '') && typeof n.body === 'string').map((n) => ({ ...n, kind: NOTE_KINDS[n.kind] ? n.kind : 'meeting' })) : [],
       // QA call reviews: { id, employeeId, employeeName, reviewer, incident, date, recording, scores{}, comments{}, strengths, coaching, reviewed, reviewedAt, createdBy, createdAt, updatedAt }
@@ -2147,7 +2181,8 @@
 
     const checks = regionGaps(ds).filter((x) => S.region === 'all' || x.region === S.region);
     const gapMap = Object.fromEntries(checks.map((x) => [x.region, x.gaps]));
-    const bad = checks.filter((x) => x.gaps.length);
+    // Gaps someone dismissed for this day don't show in the banner (the graph still marks them).
+    const bad = checks.filter((x) => x.gaps.length && !gapDismissed(ds, x.region, x.gaps));
     // The graph's time range covers every shown region's coverage window.
     const win = checks.length ? { s: Math.min(...checks.map((x) => x.win.s)), e: Math.max(...checks.map((x) => x.win.e)) } : null;
     const tag = (r) => `<span class="rtag" style="--c:${REGION_COLORS[r]}">${esc(r)}</span>`;
@@ -2161,7 +2196,7 @@
         <div>
           <b>No coverage</b>
           ${bad
-            .map((x) => `<div class="cov-line">${tag(x.region)} ${x.gaps.map((g) => esc(fmtGap(g))).join(', ')}<span class="cov-hours">covers ${fmtWindow(x.win)}</span></div>`)
+            .map((x) => `<div class="cov-line">${tag(x.region)} ${x.gaps.map((g) => esc(fmtGap(g))).join(', ')}<span class="cov-hours">covers ${fmtWindow(x.win)}</span>${S.admin ? `<button type="button" class="btn ghost xs cov-dismiss" data-dismiss-gap="${esc(ds)}" data-region="${esc(x.region)}" title="Hide this alert for ${esc(x.region)} on this day (for everyone)">Dismiss</button>` : ''}</div>`)
             .join('')}
         </div>`;
     } else {
@@ -2250,7 +2285,7 @@
         else {
           const bad = checks.filter((x) => x.gaps.length);
           txt = bad.length
-            ? bad.map((x) => `<span class="wk-gap" title="${esc(x.region)}: no coverage ${esc(x.gaps.map(fmtGap).join(', '))}">Gap · ${esc(x.region)}</span>`).join('')
+            ? bad.map((x) => { const dis = gapDismissed(d, x.region, x.gaps); return `<span class="wk-gap${dis ? ' dismissed' : ''}" title="${esc(x.region)}: no coverage ${esc(x.gaps.map(fmtGap).join(', '))}${dis ? ' (alert dismissed)' : ''}">Gap · ${esc(x.region)}</span>`; }).join('')
             : `<span class="wk-ok">${on} on${checks.length ? ' · covered' : ''}</span>`;
         }
         return `<div class="wk-cov${d === today ? ' today' : ''}">${txt}</div>`;
@@ -2737,7 +2772,7 @@
       // first lane that's free for all of their days.
       // Full-day holidays close the whole day box: no bars are drawn in it, and
       // PTO or call-ins that run across it pick up again on the other side, in
-      // the same lane. Half-day holidays still get a bar in the top lane.
+      // the same lane. Closing-early holidays still get a bar in the top lane.
       const closed = days.map((d) => holidaysOn(ymd(d)).find((h) => h.kind === 'full') || null);
       const holSegs = days.flatMap((d, i) => (closed[i] ? [] : holidaysOn(ymd(d)).map((h) => ({ h, col: i, span: 1 }))));
       const pieces = (sg) => {
@@ -2805,7 +2840,7 @@
         .filter((sg) => sg.lane < MAX_LANES)
         .map(
           (sg) =>
-            `<div class="pto-bar hol-bar ${sg.h.kind}" style="grid-column:${sg.col + 1} / span 1;grid-row:${sg.lane + 1}" title="${esc(sg.h.name)}: ${esc(holidayLabel(sg.h))}">${esc(sg.h.name)}${sg.h.kind === 'half' ? ' <em>½ day</em>' : ''}</div>`
+            `<div class="pto-bar hol-bar ${sg.h.kind}" style="grid-column:${sg.col + 1} / span 1;grid-row:${sg.lane + 1}" title="${esc(sg.h.name)}: ${esc(holidayLabel(sg.h))}">${esc(sg.h.name)}${sg.h.kind === 'half' ? ` <em>closes ${esc(fmtTime(sg.h.closesAt || '12:00'))}</em>` : ''}</div>`
         )
         .join('');
       const absBars = absSegs
@@ -3038,12 +3073,12 @@
     const alerts = [];
     for (let i = 0; i < 14; i++) {
       const d = addDays(today, i);
-      const bad = regionGaps(d).filter((x) => x.gaps.length);
-      if (bad.length) alerts.push({ d, bad });
+      const bad = regionGaps(d).filter((x) => x.gaps.length).map((x) => ({ ...x, dismissed: gapDismissed(d, x.region, x.gaps) }));
+      if (bad.length) alerts.push({ d, bad, open: bad.some((x) => !x.dismissed) });
     }
     const checked = checkedRegions();
-    // The Coverage gaps button turns red with a count of days that have a gap.
-    const gapDays = checked.length ? alerts.length : 0;
+    // The Coverage gaps button turns red with a count of days that have a gap nobody dismissed.
+    const gapDays = checked.length ? alerts.filter((a) => a.open).length : 0;
     $('#gaps-open').classList.toggle('alert', gapDays > 0);
     $('#gaps-count').hidden = !gapDays;
     $('#gaps-count').textContent = gapDays;
@@ -3053,12 +3088,15 @@
       : alerts.length
       ? alerts
           .map(
-            ({ d, bad }) => `<div class="req">
+            ({ d, bad, open }) => `<div class="req${open ? '' : ' gap-dismissed'}">
               <span class="gap-dot"></span>
               <div class="req-main">
                 <div class="req-title">${fmtDate(d, { weekday: 'short', month: 'short', day: 'numeric' })}${d === today ? ' <span class="tag pending">Today</span>' : ''}</div>
                 ${bad
-                  .map((x) => `<div class="req-meta"><span class="rtag" style="--c:${REGION_COLORS[x.region]}">${esc(x.region)}</span> No coverage ${x.gaps.map((g) => esc(fmtGap(g))).join(', ')}</div>`)
+                  .map((x) => `<div class="req-meta"><span class="rtag" style="--c:${REGION_COLORS[x.region]}">${esc(x.region)}</span> No coverage ${x.gaps.map((g) => esc(fmtGap(g))).join(', ')}
+                    ${x.dismissed
+                      ? `<span class="muted">· dismissed</span> <button type="button" class="link-btn" data-undismiss-gap="${d}" data-region="${esc(x.region)}">Undo</button>`
+                      : `<button type="button" class="link-btn" data-dismiss-gap="${d}" data-region="${esc(x.region)}">Dismiss</button>`}</div>`)
                   .join('')}
               </div>
               <button class="btn ghost xs" data-goto-day="${d}" data-goto-region="${bad.length === 1 ? esc(bad[0].region) : 'all'}">View</button>
@@ -3350,7 +3388,7 @@
             ({ h, date }) => `<div class="hol-row ${date < today ? 'past' : ''}">
               <div class="hol-date"><b>${fmtDate(date, { month: 'short', day: 'numeric' })}</b><span>${fmtDate(date, { weekday: 'short' })}</span></div>
               <div class="hol-main"><div class="hol-name">${esc(h.name)}</div><div class="hol-rule-text">${esc(ruleLabel(h.rule))}</div></div>
-              <span class="tag ${h.kind === 'half' ? 'pending' : 'denied'}">${h.kind === 'half' ? `Half day · closes ${fmtTime(h.closesAt || '12:00')}` : 'Full day'}</span>
+              <span class="tag ${h.kind === 'half' ? 'pending' : 'denied'}">${h.kind === 'half' ? `Closing early · ${fmtTime(h.closesAt || '12:00')}` : 'Closed all day'}</span>
               <div class="req-actions">${isAdmin() ? `<button class="btn ghost xs" data-edit-hol="${esc(h.id)}">Edit</button>` : ''}</div>
             </div>`
           )
@@ -3405,7 +3443,7 @@
     const y = S.holYear || new Date().getFullYear();
     const dates = [y, y + 1].map((yr) => holidayDate({ rule }, yr)).filter(Boolean);
     $('#hol-preview').textContent = dates.length
-      ? `Closed ${dates.map((d) => fmtDate(d, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })).join(' and ')}${S.holKind === 'half' ? ` from ${fmtTime(f.holClose.value || '12:00')}` : ''}`
+      ? `${S.holKind === 'half' ? `Closing early at ${fmtTime(f.holClose.value || '12:00')} on` : 'Closed'} ${dates.map((d) => fmtDate(d, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })).join(' and ')}`
       : rule.type === 'date' ? 'Pick a date' : '';
   }
   function cleanHoliday() {
@@ -4775,6 +4813,8 @@
       if (t.dataset.delPto && (await confirmBox('Delete request?', 'This removes the request from the shared file.', 'Delete')))
         mutate((d) => { findIn(d.pto, t.dataset.delPto, 'request'); d.pto = d.pto.filter((p) => p.id !== t.dataset.delPto); }, 'Request deleted');
       if (t.dataset.addShift) openOverrideDialog(t.dataset.addShift, S.homeDate);
+      if (t.dataset.dismissGap) dismissGap(t.dataset.dismissGap, t.dataset.region);
+      if (t.dataset.undismissGap) dismissGap(t.dataset.undismissGap, t.dataset.region, true);
       if (t.dataset.gotoDay) {
         if ($('#gaps-dialog').open) $('#gaps-dialog').close();
         S.homeDate = t.dataset.gotoDay;
