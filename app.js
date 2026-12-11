@@ -993,8 +993,8 @@
         covDismissed: normCovDismissed(d.settings?.covDismissed),
       },
       notes: Array.isArray(d.notes) ? d.notes.filter((n) => n && n.id && DATE_RE.test(n.date || '') && typeof n.body === 'string').map((n) => ({ ...n, kind: NOTE_KINDS[n.kind] ? n.kind : 'meeting' })) : [],
-      // QA call reviews: { id, employeeId, employeeName, reviewer, incident, date, recording, scores{}, comments{}, strengths, coaching, reviewed, reviewedAt, createdBy, createdAt, updatedAt }
-      qa: Array.isArray(d.qa) ? d.qa.filter((q) => q && q.id && q.employeeId && DATE_RE.test(q.date || '')) : [],
+      // QA call reviews: { id, employeeId, employeeName, reviewer, incident, date, recording, scores{}, comments{}, strengths, coaching, steps[{stage, note, by, at}], reviewed, reviewedAt, createdBy, createdAt, updatedAt }
+      qa: Array.isArray(d.qa) ? d.qa.filter((q) => q && q.id && q.employeeId && DATE_RE.test(q.date || '')).map((q) => ({ ...q, steps: normQaSteps(q) })) : [],
       employees: Array.isArray(d.employees) ? d.employees : [],
       pto: Array.isArray(d.pto) ? d.pto : [],
       overrides: Array.isArray(d.overrides) ? d.overrides : [],
@@ -1608,7 +1608,29 @@
   const qaAvgTag = (avg) => qaScoreTag(qaRound(avg));
   // Only a Needs Work overall has to be reviewed with the team member.
   const qaNeedsReview = (q) => qaScore(q, 'overall') === 1;
-  const qaReviewDue = (q) => qaNeedsReview(q) && !q.reviewed;
+  // The review with the team member moves through steps, each with an optional comment.
+  const QA_STAGES = {
+    initiated: { label: 'Review initiated', tag: 'pending', placeholder: 'e.g. Sent them the QA and set up a time on Thursday' },
+    pending: { label: 'Pending response', tag: 'pending', placeholder: "e.g. Waiting on them to listen to the recording, or to reply" },
+    reviewed: { label: 'Reviewed', tag: 'approved', placeholder: 'What they said, questions they had, what they agreed to work on' },
+  };
+  const QA_STAGE_KEYS = Object.keys(QA_STAGES);
+  const qaSteps = (q) => (Array.isArray(q.steps) ? q.steps : []);
+  const qaStage = (q) => qaSteps(q).at(-1)?.stage || '';
+  const qaReviewDue = (q) => qaNeedsReview(q) && qaStage(q) !== 'reviewed';
+  // The status shown on a Needs Work QA: Review needed, then whichever step it's on.
+  function qaStageTag(q) {
+    const s = QA_STAGES[qaStage(q)];
+    return s ? `<span class="tag ${s.tag} qa-todo">${esc(s.label)}</span>` : '<span class="tag pending qa-todo">Review needed</span>';
+  }
+  // Older versions only had a "Reviewed" tick with notes; those become a Reviewed step.
+  function normQaSteps(q) {
+    const steps = (Array.isArray(q.steps) ? q.steps : [])
+      .filter((s) => s && QA_STAGES[s.stage])
+      .map((s) => ({ stage: s.stage, note: String(s.note || '').slice(0, 2000), by: String(s.by || '').slice(0, 60), at: String(s.at || ''), ...(s.edited ? { edited: String(s.edited), editedBy: String(s.editedBy || '').slice(0, 60) } : {}) }));
+    if (q.reviewed && steps.at(-1)?.stage !== 'reviewed') steps.push({ stage: 'reviewed', note: steps.length ? '' : String(q.reviewNotes || '').slice(0, 2000), by: String(q.reviewedBy || '').slice(0, 60), at: String(q.reviewedAt || '') });
+    return steps;
+  }
   // The form's Overall Score, updated as ratings are picked.
   function updateQaOverall() {
     const f = $('#qa-form');
@@ -1616,9 +1638,8 @@
     for (const c of QA_CATS) if (!c.auto) scores[c.key] = +(f.querySelector(`input[name="qs-${c.key}"]:checked`)?.value || 0);
     const n = qaOverall(scores);
     $('#qa-overall-out').innerHTML = n ? qaScoreTag(n) : '<span class="muted small">Rate at least one area above</span>';
-    // "Reviewed with the team member" is only offered for Needs Work; their notes once it's ticked.
+    // Only Needs Work has to be reviewed with the team member (tracked with Update review).
     $('#qa-reviewed-row').hidden = n !== 1;
-    $('#qa-revnotes-row').hidden = n !== 1 || !f.qaReviewed.checked;
   }
   // Who can be picked as "Completed By": the admin and every supervisor.
   function qaReviewers() {
@@ -1677,8 +1698,6 @@
     }
     f.qaStrengths.value = q?.strengths || '';
     f.qaCoaching.value = q?.coaching || '';
-    f.qaReviewed.checked = !!q?.reviewed;
-    f.qaReviewNotes.value = q?.reviewNotes || '';
     updateQaOverall();
     $('#qa-form-title').textContent = q ? `Edit QA · ${qaName(q)}` : 'New QA';
     $('#qa-save').textContent = q ? 'Save changes' : 'Save QA';
@@ -1714,7 +1733,6 @@
     scores.overall = qaOverall(scores);
     if (!scores.overall) return toast('Rate at least one area', true);
     const now = new Date().toISOString();
-    const reviewed = scores.overall === 1 && f.qaReviewed.checked;
     const rec = {
       employeeId,
       employeeName: person?.name || old?.employeeName || '',
@@ -1726,16 +1744,12 @@
       comments,
       strengths: f.qaStrengths.value.trim().slice(0, 2000),
       coaching: f.qaCoaching.value.trim().slice(0, 2000),
-      reviewed,
-      reviewedAt: reviewed ? (old?.reviewed && old.reviewedAt) || now : '',
-      reviewedBy: reviewed ? (old?.reviewed && old.reviewedBy) || actorName() : '',
-      reviewNotes: reviewed ? f.qaReviewNotes.value.trim().slice(0, 2000) : '',
     };
     const newId = uid();
     const ok = await mutate((d) => {
       d.qa = d.qa || [];
       if (id) Object.assign(findIn(d.qa, id, 'QA'), rec, { updatedAt: now });
-      else d.qa.push({ id: newId, ...rec, createdBy: actorName(), createdAt: now, updatedAt: now });
+      else d.qa.push({ id: newId, ...rec, steps: [], createdBy: actorName(), createdAt: now, updatedAt: now });
     }, id ? 'QA updated' : 'QA saved');
     if (ok) {
       S.qaOpen.add(id || newId);
@@ -1751,28 +1765,81 @@
     if (ok && S.qaEditing === id) closeQaForm();
     if (ok) renderQa();
   }
-  // "Mark reviewed" asks for the team member's notes from the conversation, then saves them on the QA.
-  function markQaReviewed(id) {
+  const qaDay = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '');
+  // Who added a step, when, and whether it was changed afterward.
+  const qaStepMeta = (s) => [s.by ? whoLabel(s.by) : '', qaDay(s.at), s.edited ? `edited ${qaDay(s.edited)}${s.editedBy && s.editedBy !== s.by ? ` by ${whoLabel(s.editedBy)}` : ''}` : ''].filter(Boolean).join(' · ');
+  // The steps so far, oldest first: status, who, when and the comment.
+  function qaStepsHtml(q, terms = []) {
+    return qaSteps(q).map((s) => {
+      const st = QA_STAGES[s.stage];
+      return `<li class="qa-step st-${esc(s.stage)}">
+          <div class="qa-step-head"><span class="tag ${st.tag}">${esc(st.label)}</span><span class="muted small">${esc(qaStepMeta(s))}</span></div>
+          ${s.note ? `<div class="qa-step-note">${markTerms(qaText(s.note), terms)}</div>` : ''}
+        </li>`;
+    }).join('');
+  }
+  // Keeps the old "reviewed" fields matching the last step, for anyone still on an older version of the site.
+  function qaSyncReviewed(q) {
+    const last = q.steps.at(-1);
+    const done = last?.stage === 'reviewed';
+    Object.assign(q, { reviewed: done, reviewedAt: done ? last.at : '', reviewedBy: done ? last.by : '', reviewNotes: done ? last.note : '' });
+  }
+  // "Update review": pick a step and write its comment. A step that's already saved
+  // fills in its comment, and saving changes it; a new step is added.
+  const qaStepFor = (q, stage) => qaSteps(q).findLast((s) => s.stage === stage);
+  function updateQaReview(id) {
     const q = S.data.qa.find((x) => x.id === id);
     if (!q || !S.admin) return;
     S.qaReviewing = id;
+    S.qaRevDrafts = {};
     const f = $('#qarev-form');
     f.reset();
-    f.qarevNotes.value = q.reviewNotes || '';
     $('#qarev-sub').textContent = `${qaName(q)} · QA from ${fmtDate(q.date, { month: 'short', day: 'numeric', year: 'numeric' })}${q.incident ? ` · ${q.incident}` : ''}`;
+    // Steps already saved get a check mark on their button.
+    f.qarevStage.forEach((r) => r.closest('label').classList.toggle('has', !!qaStepFor(q, r.value)));
+    // Start on the next step (or Reviewed, once it's done).
+    const cur = QA_STAGE_KEYS.indexOf(qaStage(q));
+    f.qarevStage.value = QA_STAGE_KEYS[Math.min(cur + 1, QA_STAGE_KEYS.length - 1)];
+    S.qaRevStage = f.qarevStage.value;
+    qaRevFill();
     $('#qarev-dialog').showModal();
     f.qarevNotes.focus();
+  }
+  // Shows the picked step's comment: what you typed for it in this pop-up, or what's saved.
+  function qaRevFill() {
+    const f = $('#qarev-form');
+    const q = S.data.qa.find((x) => x.id === S.qaReviewing);
+    const stage = f.qarevStage.value;
+    const s = q && qaStepFor(q, stage);
+    f.qarevNotes.value = S.qaRevDrafts[stage] ?? s?.note ?? '';
+    f.qarevNotes.placeholder = QA_STAGES[stage]?.placeholder || '';
+    $('#qarev-hint').textContent = s ? `Saved ${[s.by ? `by ${whoLabel(s.by)}` : '', qaDay(s.at)].filter(Boolean).join(' on ')}${s.edited ? `, edited ${qaDay(s.edited)}` : ''}. Saving updates this step.` : '';
+  }
+  function qaRevStageChanged() {
+    const f = $('#qarev-form');
+    if (S.qaRevStage) S.qaRevDrafts[S.qaRevStage] = f.qarevNotes.value;
+    S.qaRevStage = f.qarevStage.value;
+    qaRevFill();
   }
   async function saveQaReview(f) {
     const id = S.qaReviewing;
     if (!id || !S.admin) return;
-    const notes = f.qarevNotes.value.trim().slice(0, 2000);
+    const stage = f.qarevStage.value;
+    if (!QA_STAGES[stage]) return toast('Pick a status', true);
+    const note = f.qarevNotes.value.trim().slice(0, 2000);
     const now = new Date().toISOString();
     const by = actorName();
+    let added = false;
     const ok = await mutate((d) => {
-      Object.assign(findIn(d.qa || [], id, 'QA'), { reviewed: true, reviewedAt: now, reviewedBy: by, reviewNotes: notes });
-    }, 'Marked as reviewed');
+      const q = findIn(d.qa || [], id, 'QA');
+      q.steps = [...qaSteps(q)];
+      const i = q.steps.findLastIndex((s) => s.stage === stage);
+      if (i < 0) { q.steps.push({ stage, note, by, at: now }); added = true; }
+      else if (q.steps[i].note !== note) q.steps[i] = { ...q.steps[i], note, edited: now, editedBy: by };
+      qaSyncReviewed(q);
+    }, '');
     if (ok) {
+      toast(added ? `Review updated: ${QA_STAGES[stage].label}` : `${QA_STAGES[stage].label} comment saved`);
       S.qaReviewing = null;
       S.qaOpen.add(id);
       $('#qarev-dialog').close();
@@ -1799,6 +1866,8 @@
       signer: whoLabel(actorName()),
     };
   }
+  // The comments from the Reviewed step(s): what was gone over with the team member.
+  const qaRevNotes = (q) => qaSteps(q).filter((s) => s.stage === 'reviewed' && s.note).map((s) => s.note).join('\n\n');
   function qaEmailText(q) {
     const p = qaEmailParts(q);
     const L = [`Hi ${p.first},`, '', `Here is your QA review for the call on ${p.when}.`, ''];
@@ -1814,7 +1883,7 @@
     }
     if (q.strengths) L.push('', 'STRENGTHS', q.strengths);
     if (q.coaching) L.push('', 'COACHING / NEXT STEPS', q.coaching);
-    if (q.reviewed && q.reviewNotes) L.push('', 'NOTES FROM OUR REVIEW', q.reviewNotes);
+    if (qaRevNotes(q)) L.push('', 'NOTES FROM OUR REVIEW', qaRevNotes(q));
     if (p.followUp) L.push('', "Let's find a time to go over this review together.");
     L.push('', 'Thanks,', p.signer);
     return L.join('\r\n');
@@ -1836,7 +1905,7 @@
       </table>
       ${q.strengths ? `<p><b>Strengths</b><br>${txt(q.strengths)}</p>` : ''}
       ${q.coaching ? `<p><b>Coaching / next steps</b><br>${txt(q.coaching)}</p>` : ''}
-      ${q.reviewed && q.reviewNotes ? `<p><b>Notes from our review</b><br>${txt(q.reviewNotes)}</p>` : ''}
+      ${qaRevNotes(q) ? `<p><b>Notes from our review</b><br>${txt(qaRevNotes(q))}</p>` : ''}
       ${p.followUp ? "<p>Let's find a time to go over this review together.</p>" : ''}
       <p>Thanks,<br>${esc(p.signer)}</p>
     </div>`;
@@ -1882,7 +1951,7 @@
     sel.value = S.qaFilter || '';
     // Search: every word must appear in the name, incident #, reviewer, date or any comment.
     const terms = (S.qaQuery || '').toLowerCase().split(/\s+/).filter(Boolean);
-    const hay = (q) => [qaName(q), q.incident, q.reviewer, q.date, fmtDate(q.date, { month: 'long', day: 'numeric', year: 'numeric' }), q.strengths, q.coaching, q.reviewNotes, ...Object.values(q.comments || {})].join(' ').toLowerCase();
+    const hay = (q) => [qaName(q), q.incident, q.reviewer, q.date, fmtDate(q.date, { month: 'long', day: 'numeric', year: 'numeric' }), q.strengths, q.coaching, ...qaSteps(q).map((s) => s.note), ...Object.values(q.comments || {})].join(' ').toLowerCase();
     const mine = S.qaFilter ? all.filter((q) => q.employeeId === S.qaFilter) : all;
     const list = terms.length ? mine.filter((q) => terms.every((t) => hay(q).includes(t))) : mine;
     $('#qa-sub').textContent = !all.length ? '' : list.length === all.length ? `${all.length} review${all.length === 1 ? '' : 's'}` : `Showing ${list.length} of ${all.length} reviews`;
@@ -1912,12 +1981,11 @@
         const p = qaPerson(q);
         const when = fmtDate(q.date, { weekday: 'short', month: 'short', day: 'numeric', year: q.date.slice(0, 4) === thisYear ? undefined : 'numeric' });
         const edited = q.updatedAt && q.updatedAt !== q.createdAt ? ` · edited ${new Date(q.updatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : '';
-        const reviewedOn = q.reviewedAt ? ` ${new Date(q.reviewedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : '';
         return `<article class="qa-item${open ? ' open' : ''}${S.qaEditing === q.id ? ' editing' : ''}">
           <button type="button" class="qa-head" data-qa-toggle="${esc(q.id)}" aria-expanded="${open}">
             ${avatar(p)}
             <span class="qa-who"><b>${markTerms(esc(qaName(q)), terms)}</b><span class="muted small">${esc(when)}${q.incident ? ` · ${markTerms(esc(q.incident), terms)}` : ''} · by ${markTerms(esc(whoLabel(q.reviewer) || q.reviewer || ''), terms)}</span></span>
-            ${qaReviewDue(q) ? '<span class="tag pending qa-todo">Review needed</span>' : ''}
+            ${qaNeedsReview(q) ? qaStageTag(q) : ''}
             ${qaScoreTag(qaScore(q, 'overall'))}
             <svg class="nt-chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 9l6 6 6-6"/></svg>
           </button>
@@ -1926,7 +1994,7 @@
               <span>Completed by <b>${esc(q.reviewer || '')}</b></span>
               ${q.incident ? `<span>Incident <b>${markTerms(esc(q.incident), terms)}</b></span>` : ''}
               ${qaLinkOk(q.recording) ? `<a href="${esc(q.recording)}" target="_blank" rel="noopener noreferrer">Call recording ↗</a>` : '<span class="muted">No recording link</span>'}
-              ${qaNeedsReview(q) ? `<span class="${q.reviewed ? 'ok-text' : 'warn-text'}">${q.reviewed ? `✓ Reviewed with them${esc(reviewedOn)}` : 'Needs Work: must be reviewed with them'}</span>` : ''}
+              ${qaNeedsReview(q) ? `<span class="${qaReviewDue(q) ? 'warn-text' : 'ok-text'}">${qaReviewDue(q) ? 'Needs Work: must be reviewed with them' : '✓ Reviewed with them'}</span>` : ''}
             </div>
             <div class="qa-scores">${QA_CATS.map((c) => `<div class="qa-score-row${c.auto ? ' overall' : ''}">
                 <span class="qa-cat-name">${esc(c.label)}</span>${qaScoreTag(qaScore(q, c.key))}
@@ -1934,9 +2002,9 @@
               </div>`).join('')}</div>
             ${q.strengths ? `<div class="qa-block"><b>Strengths</b><div>${markTerms(qaText(q.strengths), terms)}</div></div>` : ''}
             ${q.coaching ? `<div class="qa-block"><b>Coaching / next steps</b><div>${markTerms(qaText(q.coaching), terms)}</div></div>` : ''}
-            ${q.reviewed && q.reviewNotes ? `<div class="qa-block qa-revnotes"><b>Notes from the team member</b><span class="muted small">${esc([q.reviewedBy ? `Reviewed by ${whoLabel(q.reviewedBy)}` : 'Reviewed', reviewedOn.trim()].filter(Boolean).join(' · '))}</span><div>${markTerms(qaText(q.reviewNotes), terms)}</div></div>` : ''}
+            ${qaSteps(q).length ? `<div class="qa-block qa-revnotes"><b>Review with the team member</b><ol class="qa-steps">${qaStepsHtml(q, terms)}</ol></div>` : ''}
             <div class="nt-meta"><span class="muted small">${q.createdBy ? `Added by ${esc(whoLabel(q.createdBy))}` : ''}${esc(edited)}</span>
-              <span>${!qaReviewDue(q) ? '' : `<button type="button" class="btn ghost xs" data-qa-reviewed="${esc(q.id)}">Mark reviewed</button> `}<button type="button" class="btn ghost xs" data-qa-email="${esc(q.id)}" title="${esc(emp(q.employeeId)?.email ? `Email this review to ${emp(q.employeeId).email}` : 'Email this review (no email on file)')}">Email</button> <button type="button" class="btn ghost xs" data-qa-edit="${esc(q.id)}">Edit</button> <button type="button" class="btn ghost xs danger-text" data-qa-del="${esc(q.id)}">Delete</button></span>
+              <span>${!qaNeedsReview(q) ? '' : `<button type="button" class="btn ${qaReviewDue(q) ? 'primary' : 'ghost'} xs" data-qa-reviewed="${esc(q.id)}">Update review</button> `}<button type="button" class="btn ghost xs" data-qa-email="${esc(q.id)}" title="${esc(emp(q.employeeId)?.email ? `Email this review to ${emp(q.employeeId).email}` : 'Email this review (no email on file)')}">Email</button> <button type="button" class="btn ghost xs" data-qa-edit="${esc(q.id)}">Edit</button> <button type="button" class="btn ghost xs danger-text" data-qa-del="${esc(q.id)}">Delete</button></span>
             </div>
           </div>` : ''}
         </article>`;
@@ -5051,7 +5119,7 @@
     // QA tab
     buildQaCats();
     $('#qa-cats').addEventListener('change', updateQaOverall);
-    $('#qa-form').qaReviewed.addEventListener('change', updateQaOverall);
+    $('#qarev-form').qarevStage.forEach((r) => r.addEventListener('change', qaRevStageChanged));
     $$('#qarev-dialog [data-close]').forEach((b) => (b.onclick = () => $('#qarev-dialog').close()));
     $('#qarev-form').onsubmit = (ev) => { ev.preventDefault(); saveQaReview(ev.target); };
     $('#qa-new').onclick = () => openQaForm();
@@ -5075,7 +5143,7 @@
       const x = ev.target.closest('[data-qa-del]');
       if (x) return deleteQa(x.dataset.qaDel);
       const r = ev.target.closest('[data-qa-reviewed]');
-      if (r) return markQaReviewed(r.dataset.qaReviewed);
+      if (r) return updateQaReview(r.dataset.qaReviewed);
       const m = ev.target.closest('[data-qa-email]');
       if (m) emailQa(m.dataset.qaEmail);
     });

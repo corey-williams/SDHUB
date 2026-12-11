@@ -1257,8 +1257,23 @@ dialog form, dialog .dialog-body { padding: 22px; display: flex; flex-direction:
 .qarev-dialog { width: min(520px, calc(100vw - 24px)); }
 .qarev-dialog form { display: flex; flex-direction: column; gap: 14px; }
 .qarev-dialog textarea { width: 100%; }
-.qa-revnotes { border-left: 3px solid var(--ok-text); padding-left: 10px; }
-.qa-revnotes > span { display: block; margin-bottom: 2px; }
+.qa-revnotes { border-left: 3px solid var(--warn-text); padding-left: 10px; }
+/* Review steps: a small timeline, oldest first */
+.qa-steps { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.qa-step { position: relative; padding-left: 16px; }
+.qa-step::before { content: ""; position: absolute; left: 2px; top: 7px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn-text); }
+.qa-step.st-reviewed::before { background: var(--ok-text); }
+.qa-step:not(:last-child)::after { content: ""; position: absolute; left: 5px; top: 17px; bottom: -10px; width: 2px; background: var(--border); }
+.qa-step-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.qa-step-note { margin-top: 3px; font-size: 13.5px; }
+.qarev-label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+.qarev-stages { display: flex; gap: 6px; flex-wrap: wrap; }
+.qarev-stages label { flex: 1; min-width: 120px; cursor: pointer; }
+.qarev-stages input { position: absolute; opacity: 0; pointer-events: none; }
+.qarev-stages span { display: block; text-align: center; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--muted); background: var(--surface); }
+.qarev-stages input:checked + span { background: var(--warn-soft); color: var(--warn-text); border-color: currentColor; }
+.qarev-stages .done input:checked + span { background: var(--ok-soft); color: var(--ok-text); }
+.qarev-stages input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Dismissed coverage alerts */
 .cov-dismiss { margin-left: auto; color: var(--bad-text); border-color: var(--bad-border); background: var(--surface); }
 .cov-line { flex-wrap: wrap; }
@@ -1266,3 +1281,7 @@ dialog form, dialog .dialog-body { padding: 22px; display: flex; flex-direction:
 .req.gap-dismissed { opacity: .6; }
 .req.gap-dismissed .gap-dot { background: var(--muted); box-shadow: 0 0 0 4px var(--surface-2); }
 .wk-gap.dismissed { color: var(--muted); background: var(--surface-2); font-weight: 550; }
+/* Update review: a check mark on steps already saved */
+.qarev-stages label.has span::after { content: " \2713"; }
+.qarev-hint { margin: -6px 0 0; }
+.qarev-hint:empty { display: none; }
