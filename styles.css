@@ -364,7 +364,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .admin-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
 /* Pending approvals is as tall as Schedule adjustments beside it; extra requests scroll. */
 .appr-card { align-self: stretch; display: flex; flex-direction: column; min-width: 0; }
-.appr-card #approval-list { flex: 1; min-height: 160px; overflow-y: auto; contain: size; }
+.appr-card #approval-list { flex: 1; min-height: 300px; overflow-y: auto; contain: size; }
 .appr-card #approval-list { display: flex; flex-direction: column; }
 .appr-card .empty-big { padding: 24px 12px; margin: auto 0; } /* "All caught up" sits in the middle of the card */
 .list-more { display: block; margin: 8px auto 0; }
@@ -511,7 +511,10 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
   .brk-row .toggle { grid-column: 1 / -1; }
 }
 .small-banner { margin: 0; padding: 10px 12px; font-size: 12.5px; }
-.adj-card { min-width: 0; }
+/* Same height as Pending approvals beside it: both fill the row, and an empty list's message sits in the middle. */
+.adj-card { min-width: 0; align-self: stretch; display: flex; flex-direction: column; }
+.adj-card #adj-list { flex: 1; min-height: 300px; }
+.adj-card .empty-big { padding: 24px 12px; margin: auto 0; }
 .adj-range { width: auto; min-width: 140px; height: 34px; }
 
 /* ---------- weekly schedule: same hours mode ---------- */

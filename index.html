@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" href="app-icon-192.png?v=6" />
   <!-- ?v= on styles.css and app.js: changed with each update, so a new page
        never runs with an old cached app.js or styles.css (or the other way round). -->
-  <link rel="stylesheet" href="styles.css?v=20261217-4" />
+  <link rel="stylesheet" href="styles.css?v=20261217-6" />
   <!-- Dark mode is set before the page draws, so it never flashes light first. -->
   <script>try { if (localStorage.getItem('sdh-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) {}</script>
 </head>
@@ -381,11 +381,11 @@
               <h2>Upcoming Schedule Adjustments</h2>
               <select id="adj-range" class="adj-range" aria-label="Show adjustments for">
                 <option value="today">Today</option>
-                <option value="week">This Week</option>
+                <option value="week" selected>This Week</option>
                 <option value="nextweek">Next Week</option>
                 <option value="month">This Month</option>
                 <option value="nextmonth">Next Month</option>
-                <option value="all" selected>All</option>
+                <option value="all">All</option>
               </select>
             </div>
             <div id="adj-list" class="list"></div>
@@ -1146,6 +1146,6 @@
       setTimeout(show, 12000);
     })();
   </script>
-  <script src="app.js?v=20261217-4"></script>
+  <script src="app.js?v=20261217-6"></script>
 </body>
 </html>

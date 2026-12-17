@@ -3375,7 +3375,7 @@
           .join('')
       : `<div class="empty-big">No coverage gaps in the next 14 days ✓</div>`;
 
-    const adjKey = ADJ_RANGES[S.adjRange] ? S.adjRange : 'all';
+    const adjKey = ADJ_RANGES[S.adjRange] ? S.adjRange : 'week'; // opens on This Week
     $('#adj-range').value = adjKey;
     const [adjFrom, adjTo] = ADJ_RANGES[adjKey].range(today);
     // Not over yet, and at least one day falls in the chosen range.
