@@ -3172,6 +3172,15 @@
         : `${fmtTime(s)} – ${fmtTime(e)} (${+((toMin(e) - toMin(s)) / 60).toFixed(2)} hrs)${each}`;
   }
 
+  // "Submitted Wed, Dec 17 at 8:05 AM" (with the year if it isn't this year). Requests saved
+  // without a time don't get the line.
+  function submittedLine(p) {
+    const d = p.createdAt ? new Date(p.createdAt) : null;
+    if (!d || isNaN(d)) return '';
+    const day = d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+    const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return `<div class="req-by req-submitted" title="${esc(d.toLocaleString())}">Submitted ${esc(day)} at ${esc(time)}</div>`;
+  }
   function requestRow(p) {
     const e = emp(p.employeeId);
     if (!e) return '';
@@ -3198,6 +3207,7 @@
         }</div>
         ${limitNote}
         ${p.note ? `<div class="req-note">“${esc(p.note)}”</div>` : ''}
+        ${submittedLine(p)}
         ${p.decidedBy && !(limitHit && p.decidedBy.startsWith('Automatic')) ? `<div class="req-by">${esc(byLine(p.status === 'denied' ? 'Denied' : 'Approved', p.decidedBy, p.decidedAt))}</div>` : ''}
       </div>
       <div class="req-actions">${btns}</div>
