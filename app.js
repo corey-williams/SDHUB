@@ -6,6 +6,13 @@
   // PC). OneDrive then syncs that file to everyone else.
 
   const DATA_FILE = 'data.json';
+  // The only folder the page will use, so nobody starts a second data.json somewhere else.
+  // The admin can change it under Admin → Team folder (saved in data.json); this is the starting name.
+  const FOLDER_NAME = 'Team Service Desk - SDHUB';
+  const sameFolder = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
+  // The name this browser last connected with, for screens shown before data.json can be read.
+  const knownFolder = () => localStorage.getItem('sdh-folder-name') || FOLDER_NAME;
+  const teamFolder = () => S.data?.settings.folderName || FOLDER_NAME;
   const POLL_MS = 5000;
   const DEFAULT_PIN = '1234';
 
@@ -987,6 +994,8 @@
         keySalt: d.settings?.keySalt || null,
         pagingUrl: typeof d.settings?.pagingUrl === 'string' ? d.settings.pagingUrl : '',
         adminName: typeof d.settings?.adminName === 'string' ? d.settings.adminName.trim().slice(0, 60) : '',
+        // The team folder's name (Admin → Team folder). Empty = FOLDER_NAME.
+        folderName: typeof d.settings?.folderName === 'string' ? d.settings.folderName.trim().slice(0, 120) : '',
         ptoMax: normPtoMax(d.settings?.ptoMax),
         // The last Monday whose timecards reminder was completed.
         timecardsDone: DATE_RE.test(d.settings?.timecardsDone || '') ? d.settings.timecardsDone : '',
@@ -1009,26 +1018,53 @@
       // Admin PTO: { id, start, end, fullDay, startTime?, endTime?, leaveAt?, note, createdAt, updatedAt? }
       adminPto: Array.isArray(d.adminPto) ? d.adminPto.filter((a) => a && a.id && DATE_RE.test(a.start || '') && DATE_RE.test(a.end || '') && a.end >= a.start) : [],
       history: Array.isArray(d.history) ? d.history.filter((h) => h && typeof h.at === 'string' && typeof h.action === 'string') : [],
+      // For merging OneDrive conflict copies (see "conflict copies" below).
+      trackSince: typeof d.trackSince === 'string' ? d.trackSince : null,
+      deleted: Array.isArray(d.deleted) ? d.deleted.filter((t) => t && TRACKED.includes(t.c) && t.id && typeof t.at === 'string') : [],
+      settingsAt: d.settingsAt && typeof d.settingsAt === 'object' ? d.settingsAt : {},
       updatedAt: d.updatedAt || null,
     };
   }
 
-  // ---------- sample data ----------
-  async function newData(withSamples) {
-    const day = (on, start = '08:00', end = '17:00') => ({ on, start, end });
-    const wk = (start, end) => [day(false), day(true, start, end), day(true, start, end), day(true, start, end), day(true, start, end), day(true, start, end), day(false)];
-    const employees = withSamples
-      ? [
-          { id: uid(), name: 'Alex Rivera', role: 'IT Support Technician Senior', region: 'Bellin', color: '#6366f1', schedule: wk('08:00', '17:00') },
-          { id: uid(), name: 'Taylor Brooks', role: 'IT Support Technician Associate', region: 'Bellin', color: '#f59e0b', schedule: wk('06:00', '14:30') },
-          { id: uid(), name: 'Jordan Lee', role: 'IT Support Technician', region: 'Gundersen', color: '#0ea5e9', schedule: wk('11:00', '20:00') },
-          { id: uid(), name: 'Morgan Chen', role: 'IT Support Technician Associate', region: 'Gundersen', color: '#ec4899', schedule: wk('07:30', '16:00') },
-          { id: uid(), name: 'Sam Patel', role: 'IT Support Technician Associate', region: 'Bellin', color: '#10b981', schedule: [day(true, '09:00', '17:00'), day(false), day(false), day(true), day(true), day(true), day(true, '09:00', '17:00')] },
-          { id: uid(), name: 'Riley Kim', role: 'IT Support Technician', region: 'Gundersen', color: '#8b5cf6', schedule: wk('10:00', '18:30') },
-        ]
-      : [];
-    // Emplify starts hidden; an admin can show it under Admin → Settings.
-    return { version: 1, settings: { adminPinHash: await sha256(DEFAULT_PIN), hiddenRegions: ['Emplify'], coverage: defaultCoverage(), regionCoverage: normRegionCoverage(null, defaultCoverage()), holidays: normHolidays(null) }, employees, pto: [], overrides: [], meetings: [], splits: [], updatedAt: new Date().toISOString() };
+  // ---------- change tracking ----------
+  // Every save stamps each added or changed item with _at (when) and records
+  // deleted items in data.deleted, and settings changes in settingsAt. That's
+  // what lets a OneDrive conflict copy be merged back in without undoing
+  // anyone's deletes.
+  const TRACKED = ['employees', 'pto', 'overrides', 'meetings', 'splits', 'absences', 'breakDays', 'notes', 'qa', 'adminPto'];
+  const DELETED_KEEP_DAYS = 180, DELETED_MAX = 5000;
+  const itemJson = (x) => JSON.stringify(x, (k, v) => (k === '_at' ? undefined : v));
+  function trackSnapshot(d) {
+    const items = new Map();
+    for (const c of TRACKED) for (const x of Array.isArray(d[c]) ? d[c] : []) if (x?.id) items.set(`${c}\u0000${x.id}`, itemJson(x));
+    const settings = {};
+    for (const [k, v] of Object.entries(d.settings || {})) settings[k] = JSON.stringify(v);
+    return { items, settings };
+  }
+  function trackChanges(d, before, now = new Date().toISOString()) {
+    d.trackSince = d.trackSince || now;
+    d.deleted = Array.isArray(d.deleted) ? d.deleted : [];
+    d.settingsAt = d.settingsAt || {};
+    const seen = new Set();
+    for (const c of TRACKED)
+      for (const x of Array.isArray(d[c]) ? d[c] : []) {
+        if (!x?.id) continue;
+        const k = `${c}\u0000${x.id}`;
+        seen.add(k);
+        if (before.items.get(k) !== itemJson(x)) x._at = now;
+      }
+    for (const k of before.items.keys())
+      if (!seen.has(k)) {
+        const [c, id] = k.split('\u0000');
+        d.deleted.push({ c, id, at: now });
+      }
+    for (const k of new Set([...Object.keys(before.settings), ...Object.keys(d.settings || {})]))
+      if (before.settings[k] !== JSON.stringify(d.settings?.[k])) d.settingsAt[k] = now;
+    // One record per item (the latest), dropping old ones.
+    const cutoff = new Date(Date.now() - DELETED_KEEP_DAYS * 86400000).toISOString();
+    const last = new Map();
+    for (const t of d.deleted) if (t.at >= cutoff && !(last.get(`${t.c}\u0000${t.id}`)?.at > t.at)) last.set(`${t.c}\u0000${t.id}`, t);
+    d.deleted = [...last.values()].sort((a, b) => a.at.localeCompare(b.at)).slice(-DELETED_MAX);
   }
 
   // ---------- remembered folder (IndexedDB) ----------
@@ -1106,22 +1142,138 @@
     S.lastModified = lastModified;
   }
 
+  // ---------- conflict copies ----------
+  // OneDrive saves the losing side of a sync conflict as e.g. "data-LAPTOP123.json".
+  // Any open page merges such a copy back into data.json and deletes it. Copies
+  // saved before change tracking existed can't be merged safely; those stay and
+  // the Admin tab lists them for a person to sort out.
+  const CONFLICT_RE = /^data.*\.json$/i;
+  const SWAP_RE = /\.crswap$/i; // Edge/Chrome's temporary save file, left behind if a save is cut off
+  const SETTLE_MS = 15000; // leave a copy alone until OneDrive has finished writing it
+  const SWAP_MAX_AGE = 5 * 60000;
+  const touched = (x) => x._at || [x.updatedAt, x.decidedAt, x.setAt, x.createdAt].filter((s) => typeof s === 'string').sort().pop() || '';
+
+  // Folds a conflict copy (raw JSON) into d. For an item both have, the one
+  // changed more recently wins. An item only in the copy is added, unless
+  // data.json deleted it later. A delete in the copy removes the item unless
+  // data.json changed it afterwards.
+  function mergeCopy(d, c) {
+    const out = { added: 0, updated: 0, removed: 0 };
+    const tomb = new Map();
+    for (const t of [...(d.deleted || []), ...(Array.isArray(c.deleted) ? c.deleted : [])]) {
+      if (!t || !TRACKED.includes(t.c) || !t.id || typeof t.at !== 'string') continue;
+      const k = `${t.c}\u0000${t.id}`;
+      if (!tomb.has(k) || tomb.get(k) < t.at) tomb.set(k, t.at);
+    }
+    const since = [d.trackSince, c.trackSince].filter(Boolean).sort().pop();
+    const dead = (col, x) => {
+      const at = tomb.get(`${col}\u0000${x.id}`);
+      return !!at && at >= touched(x);
+    };
+    for (const col of TRACKED) {
+      const mine = Array.isArray(d[col]) ? d[col] : (d[col] = []);
+      const idx = new Map(mine.map((x, i) => [x?.id, i]));
+      for (const x of Array.isArray(c[col]) ? c[col] : []) {
+        if (!x?.id || dead(col, x)) continue;
+        if (idx.has(x.id)) {
+          if (touched(x) > touched(mine[idx.get(x.id)])) {
+            mine[idx.get(x.id)] = x;
+            out.updated++;
+          }
+        } else if (touched(x) >= since) {
+          mine.push(x);
+          idx.set(x.id, mine.length - 1);
+          out.added++;
+        }
+      }
+      d[col] = mine.filter((x) => {
+        if (!x?.id || !dead(col, x)) return true;
+        out.removed++;
+        return false;
+      });
+    }
+    d.deleted = [...tomb].map(([k, at]) => {
+      const [col, id] = k.split('\u0000');
+      return { c: col, id, at };
+    }).sort((a, b) => a.at.localeCompare(b.at));
+    // Settings: whichever side changed each one last.
+    d.settingsAt = d.settingsAt || {};
+    for (const [k, at] of Object.entries(c.settingsAt || {}))
+      if (typeof at === 'string' && c.settings && k in c.settings && at > (d.settingsAt[k] || '')) {
+        d.settings[k] = c.settings[k];
+        d.settingsAt[k] = at;
+        out.updated++;
+      }
+    // History is only ever added to: keep every entry from both, oldest first.
+    const hist = new Map();
+    for (const h of [...(d.history || []), ...(Array.isArray(c.history) ? c.history : [])])
+      if (h && typeof h.at === 'string') hist.set(h.id || `${h.at}|${h.action}|${h.name}`, h);
+    d.history = [...hist.values()].sort((a, b) => a.at.localeCompare(b.at)).slice(-HISTORY_MAX);
+    return out;
+  }
+
   async function scanConflicts() {
-    // OneDrive saves the losing side of a sync conflict as e.g. "data-LAPTOP123.json".
     const found = [];
+    S.lastScan = Date.now();
     try {
-      for await (const [name] of S.dir.entries()) {
-        if (name !== DATA_FILE && /^data.*\.json$/i.test(name)) found.push(name);
+      for await (const [name, h] of S.dir.entries()) {
+        if (h.kind !== 'file') continue;
+        if (SWAP_RE.test(name)) {
+          // A leftover temporary save file. Fresh ones belong to a save happening right now.
+          try {
+            const f = await h.getFile();
+            if (!S.saving && Date.now() - f.lastModified > SWAP_MAX_AGE) await S.dir.removeEntry(name);
+          } catch {
+            /* in use or already gone */
+          }
+        } else if (name !== DATA_FILE && CONFLICT_RE.test(name)) found.push({ name, h });
       }
     } catch {
       /* listing isn't essential */
     }
-    S.conflicts = found.sort();
+    const left = [];
+    for (const x of found.sort((a, b) => a.name.localeCompare(b.name))) if (!(await mergeConflict(x.name, x.h))) left.push(x.name);
+    S.conflicts = left;
+  }
+
+  // Merges one copy and deletes it. False if it has to stay (still syncing, unreadable, or too old to merge).
+  async function mergeConflict(name, h) {
+    if (S.saving) return false;
+    let copy;
+    try {
+      const f = await h.getFile();
+      if (Date.now() - f.lastModified < SETTLE_MS) return false;
+      copy = JSON.parse(await f.text());
+    } catch {
+      return false;
+    }
+    if (!copy || typeof copy !== 'object' || !copy.trackSince) return false; // from before change tracking
+    let res;
+    const ok = await mutate((d) => {
+      res = mergeCopy(d, copy);
+      logEvent(d, 'merge', null, 'Merged a OneDrive conflict copy', `${name} · ${res.added} added, ${res.updated} updated, ${res.removed} removed`, 'Automatic');
+    });
+    if (!ok) return false;
+    try {
+      await S.dir.removeEntry(name);
+    } catch (e) {
+      if (e?.name !== 'NotFoundError') return false; // another PC may have merged and deleted it first
+    }
+    const n = res.added + res.updated + res.removed;
+    if (S.admin) toast(n ? `Merged ${name} into ${DATA_FILE} (${n} change${n === 1 ? '' : 's'}) and deleted the copy` : `Deleted ${name}: nothing in it was missing from ${DATA_FILE}`);
+    return true;
   }
 
   async function reload(force = false) {
     const file = await S.fileHandle.getFile();
-    if (!force && file.lastModified === S.lastModified) return;
+    // Even when data.json hasn't changed, look for new conflict copies every 30 seconds.
+    if (!force && file.lastModified === S.lastModified) {
+      if (Date.now() - (S.lastScan || 0) > 30000) {
+        await scanConflicts();
+        if (currentTab() === 'admin') renderAdmin();
+      }
+      return;
+    }
     const { data, lastModified } = await readData();
     applyData(data, lastModified);
     await scanConflicts();
@@ -1142,7 +1294,9 @@
     S.saving = true;
     try {
       const { data } = await readData();
+      const before = trackSnapshot(data);
       await fn(data);
+      trackChanges(data, before);
       data.updatedAt = new Date().toISOString();
       await writeData(S.fileHandle, data);
       const file = await S.fileHandle.getFile();
@@ -1166,8 +1320,28 @@
   function showConnect(state, dir) {
     setConnected(false);
     const box = $('#connect-body');
-    const folderNote = `<p class="muted small">Pick the team's <b>Service Desk Hub</b> folder in OneDrive (synced from your Teams channel). That's where the shared <code>data.json</code> lives.</p>`;
-    if (state === 'unsupported') {
+    const want = S.pendingExpected || knownFolder();
+    const folderNote = `<p class="muted small">Pick the team's <b>${esc(want)}</b> folder in OneDrive (synced from your Teams channel). That's where the shared <code>data.json</code> lives.</p>`;
+    if (state === 'wrongfolder') {
+      box.innerHTML = `<h2>That's not the team folder</h2>
+        <p class="muted">You picked <b>${esc(dir.name)}</b>. Service Desk Hub only works from the folder named <b>${esc(want)}</b>, so everyone saves to the same <code>${DATA_FILE}</code>.</p>
+        <p class="muted small">Look for it under OneDrive in File Explorer. If you only see a copy such as “${esc(want)} 1”, ask your admin before using it.</p>
+        <button class="btn primary block" id="btn-pick">Choose the ${esc(want)} folder</button>`;
+    } else if (state === 'renamed') {
+      // This folder has a data.json, but its name isn't the one saved in it: the folder
+      // was renamed (an admin can accept the new name) or it's a copy (choose the real one).
+      box.innerHTML = `<h2>Folder name doesn't match</h2>
+        <p class="muted">You picked <b>${esc(dir.name)}</b>, but the team folder is set to <b>${esc(want)}</b>.</p>
+        <p class="muted small">If you meant the team folder, choose it instead. If this is a copy (like “${esc(want)} 1”), don't use it.</p>
+        <button class="btn primary block" id="btn-pick">Choose the ${esc(want)} folder</button>
+        <form id="rename-ok-form" class="rename-ok" autocomplete="off">
+          <p class="muted small"><b>Admin:</b> if the team folder was renamed to <b>${esc(dir.name)}</b>, enter the admin PIN to use it. Everyone else will need to pick it too.</p>
+          <div class="pin-row">
+            <input type="password" name="pin" placeholder="Admin PIN" required />
+            <button class="btn ghost sm" type="submit">Use this folder</button>
+          </div>
+        </form>`;
+    } else if (state === 'unsupported') {
       box.innerHTML = `<h2>Open this in Edge or Chrome</h2>
         <p class="muted">This page saves to a shared file in your Teams/OneDrive folder, which only Microsoft Edge and Google Chrome on a computer can do.</p>`;
     } else if (state === 'reconnect') {
@@ -1176,10 +1350,11 @@
         <button class="btn primary block" id="btn-reconnect">Reconnect to “${esc(dir.name)}”</button>
         <button class="btn ghost block" id="btn-pick">Choose a different folder</button>`;
     } else if (state === 'nofile') {
-      box.innerHTML = `<h2>No data file yet</h2>
-        <p class="muted">There's no <code>${DATA_FILE}</code> in <b>${esc(dir.name)}</b>. If your team already uses Service Desk Hub, you probably picked the wrong folder. Otherwise, create one here.</p>
-        <label class="toggle"><input type="checkbox" id="chk-sample" /> Include sample employees</label>
-        <button class="btn primary block" id="btn-create">Create ${DATA_FILE} here</button>
+      // No "create" here on purpose: a new data.json would split the team's data in two.
+      box.innerHTML = `<h2>${DATA_FILE} isn't here yet</h2>
+        <p class="muted">There's no <code>${DATA_FILE}</code> in <b>${esc(dir.name)}</b> on this PC. OneDrive is usually still downloading it: check that OneDrive is running and the folder is set to <b>Always keep on this device</b>, then try again.</p>
+        <p class="muted small">If it's still missing, tell your admin. Don't create a new one: they can restore it from the folder's version history.</p>
+        <button class="btn primary block" id="btn-retry">Try again</button>
         <button class="btn ghost block" id="btn-pick">Choose a different folder</button>`;
       S.pendingDir = dir;
     } else {
@@ -1190,19 +1365,34 @@
     }
   }
 
-  async function connect(dir, { create = false, samples = false } = {}) {
-    S.dir = dir;
+  async function connect(dir) {
+    S.pendingExpected = null;
     let fh;
     try {
       fh = await dir.getFileHandle(DATA_FILE);
     } catch (e) {
       if (e.name !== 'NotFoundError') throw e;
-      if (!create) return showConnect('nofile', dir);
-      fh = await dir.getFileHandle(DATA_FILE, { create: true });
-      await writeData(fh, await newData(samples));
+      // No data.json: "still downloading" only makes sense in a folder with the team folder's name.
+      return showConnect(sameFolder(dir.name, knownFolder()) ? 'nofile' : 'wrongfolder', dir);
     }
+    // The folder must have the name saved in its own data.json.
+    let expected = knownFolder();
+    try {
+      expected = JSON.parse(await (await fh.getFile()).text())?.settings?.folderName || FOLDER_NAME;
+    } catch {
+      /* can't read it right now (e.g. still syncing): go by the last known name */
+    }
+    if (!sameFolder(dir.name, expected)) {
+      Object.assign(S, { pendingDir: dir, pendingFh: fh, pendingExpected: expected });
+      return showConnect('renamed', dir);
+    }
+    await finishConnect(dir, fh);
+  }
+  async function finishConnect(dir, fh) {
+    S.dir = dir;
     S.fileHandle = fh;
     await reload(true);
+    localStorage.setItem('sdh-folder-name', teamFolder());
     try {
       await idbSet('dir', dir);
     } catch {
@@ -2797,6 +2987,8 @@
   function renderCalendar() {
     const y = S.view.getFullYear(), m = S.view.getMonth();
     $('#cal-title').textContent = S.view.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    $('#ptorep-open').hidden = !S.admin;
+    if (!S.admin && $('#ptorep-dialog').open) $('#ptorep-dialog').close();
 
     const first = new Date(y, m, 1);
     const start = new Date(y, m, 1 - first.getDay());
@@ -3222,6 +3414,14 @@
     // On-call paging link (kept in data.json only). Don't overwrite while someone is typing.
     const an = $('#admin-name-form').adminName;
     if (document.activeElement !== an && !S.adminNameDirty) an.value = S.data.settings.adminName || '';
+    const fn = $('#folder-form').folderName;
+    if (document.activeElement !== fn && !S.folderDirty) fn.value = teamFolder();
+    const here = S.dir?.name || '';
+    $('#folder-current').innerHTML = here
+      ? sameFolder(here, teamFolder())
+        ? `This PC is connected to <b>${esc(here)}</b>.`
+        : `<span class="folder-warn">This PC is connected to <b>${esc(here)}</b>, which doesn't match. Rename the folder in Teams to the name above, or change the name back.</span>`
+      : '';
     const pg = $('#paging-form').pagingUrl;
     const url = S.data.settings.pagingUrl || '';
     if (document.activeElement !== pg && !S.pagingDirty) pg.value = url;
@@ -3243,7 +3443,7 @@
 
   // ---------- history ----------
   // Oldest at the top, today at the bottom (like a chat). "Show earlier" reaches back a week at a time.
-  const HIST_ICONS = { approved: '✓', denied: '✕', pending: '↺', adjust: '⏱', unadjust: '⏱', split: '⇄', unsplit: '⇄', late: '⏰', absent: '●', unabsent: '○' };
+  const HIST_ICONS = { approved: '✓', denied: '✕', pending: '↺', adjust: '⏱', unadjust: '⏱', split: '⇄', unsplit: '⇄', late: '⏰', absent: '●', unabsent: '○', merge: '⇊' };
   function renderHistory() {
     const box = $('#hist-list');
     const today = ymd(new Date());
@@ -3439,6 +3639,267 @@
     w.document.close();
     w.focus();
     setTimeout(() => w.print(), 200);
+  }
+
+  // ---------- PTO report (PTO tab → Report, admins and supervisors) ----------
+  // A printable calendar of time off over a range, with totals per person, or the same as a CSV.
+  // Week / Month / 3 / 6 months start from the month showing on the PTO calendar; Year is that month's year.
+  function ptoRepRange(preset) {
+    const today = ymd(new Date());
+    const vy = S.view.getFullYear(), vm = S.view.getMonth();
+    const mStart = (n) => ymd(new Date(vy, vm + n, 1));
+    const mEnd = (n) => ymd(new Date(vy, vm + n + 1, 0));
+    if (preset === 'week') {
+      // This week when the calendar shows this month, otherwise the first week of the month shown. Sun–Sat, like the calendar.
+      const base = today.slice(0, 7) === mStart(0).slice(0, 7) ? today : mStart(0);
+      const sun = addDays(base, -parseYmd(base).getDay());
+      return { from: sun, to: addDays(sun, 6) };
+    }
+    if (preset === 'month') return { from: mStart(0), to: mEnd(0) };
+    if (preset === '3') return { from: mStart(0), to: mEnd(2) };
+    if (preset === '6') return { from: mStart(0), to: mEnd(5) };
+    if (preset === 'year') return { from: `${vy}-01-01`, to: `${vy}-12-31` };
+    // All: every month from the first time off on record to the last.
+    const items = [...S.pto.filter((p) => p.status !== 'denied'), ...(S.data?.absences || [])];
+    if (!items.length) return { from: mStart(0), to: mEnd(0) };
+    const first = items.reduce((m, x) => (x.start < m ? x.start : m), items[0].start);
+    const last = items.reduce((m, x) => (x.end > m ? x.end : m), items[0].end);
+    const l = parseYmd(last);
+    return { from: `${first.slice(0, 7)}-01`, to: ymd(new Date(l.getFullYear(), l.getMonth() + 1, 0)) };
+  }
+  function ptoRepPeople() {
+    const r = S.ptoRep;
+    return S.employees.filter((e) => ptoVisible(e) && (r.region === 'all' || regionOf(e) === r.region) && (!r.emp || e.id === r.emp));
+  }
+  // Each request (and call-in, if included) in the range, with the work days it covers
+  // there: the same days the calendar draws it on, minus full-day holidays.
+  function ptoRepItems() {
+    const r = S.ptoRep;
+    const ids = new Set(ptoRepPeople().map((e) => e.id));
+    const inRange = (x) => ids.has(x.employeeId) && x.start <= r.to && x.end >= r.from;
+    const closed = (ds) => holidaysOn(ds).some((h) => h.kind === 'full');
+    const daysIn = (x) => calShownDays(x).filter((ds) => ds >= r.from && ds <= r.to && !closed(ds));
+    const pto = S.pto
+      .filter((p) => (p.status === 'approved' || (r.pending && p.status === 'pending')) && inRange(p))
+      .map((p) => ({ kind: 'pto', x: p, e: emp(p.employeeId), days: daysIn(p) }));
+    const abs = r.callins ? visibleAbsences().filter(inRange).map((a) => ({ kind: 'abs', x: a, e: emp(a.employeeId), days: daysIn(a) })) : [];
+    return [...pto, ...abs].filter((it) => it.days.length).sort((a, b) => a.x.start.localeCompare(b.x.start) || a.e.name.localeCompare(b.e.name));
+  }
+  function ptoRepTotals(items) {
+    const per = new Map();
+    for (const it of items) {
+      if (!per.has(it.e.id)) per.set(it.e.id, { e: it.e, days: 0, part: 0, pend: 0, calls: 0, reqs: 0 });
+      const k = per.get(it.e.id);
+      if (it.kind === 'abs') k.calls++;
+      else {
+        k.reqs++;
+        if (it.x.status === 'pending') k.pend += it.days.length;
+        else if (isPartial(it.x)) k.part += it.days.length;
+        else k.days += it.days.length;
+      }
+    }
+    const people = [...per.values()].sort((a, b) => a.e.name.localeCompare(b.e.name));
+    const sum = (f) => people.reduce((n, p) => n + p[f], 0);
+    return { people, days: sum('days'), part: sum('part'), pend: sum('pend'), calls: sum('calls'), reqs: sum('reqs') };
+  }
+  const ptoRepType = (it) => (it.kind === 'abs' ? absenceLabel(it.x) : isPartial(it.x) ? ptoHours(it.x) : 'Full day');
+  const ptoRepStatus = (it) => (it.kind === 'abs' ? 'Call-in' : it.x.status === 'pending' ? 'Pending' : 'Approved');
+  const ptoRepBy = (it) => (it.kind === 'abs' ? byLine('Set', it.x.setBy, it.x.setAt) : byLine('Approved', it.x.decidedBy, it.x.decidedAt));
+  function ptoRepFilters() {
+    const r = S.ptoRep;
+    return [r.emp ? emp(r.emp)?.name : r.region === 'all' ? 'All regions' : regionLabel(r.region), r.pending ? 'approved and pending' : 'approved only', r.callins && 'with call-ins'].filter(Boolean).join(' · ');
+  }
+
+  function renderPtoRep() {
+    const r = S.ptoRep;
+    if (r.preset) Object.assign(r, ptoRepRange(r.preset));
+    $$('#ptorep-presets [data-p]').forEach((b) => b.classList.toggle('on', b.dataset.p === r.preset));
+    if (document.activeElement !== $('#ptorep-from')) $('#ptorep-from').value = r.from;
+    if (document.activeElement !== $('#ptorep-to')) $('#ptorep-to').value = r.to;
+    const shown = S.view.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    const thisMonth = ymd(new Date()).slice(0, 7) === ymd(S.view).slice(0, 7);
+    const hint = {
+      week: thisMonth ? 'This week' : `First week of ${shown}`,
+      month: `${shown}, the month showing on the calendar`,
+      3: `3 months starting with ${shown}, the month showing on the calendar`,
+      6: `6 months starting with ${shown}, the month showing on the calendar`,
+      year: `${S.view.getFullYear()}, the year showing on the calendar`,
+      all: 'Everything on record',
+    }[r.preset] || 'Your own dates';
+    $('#ptorep-anchor').textContent = `${fmtRange(r.from, r.to)} · ${hint}`;
+
+    const regions = regionTabs();
+    if (r.region !== 'all' && !regions.includes(r.region)) r.region = 'all';
+    $('#ptorep-region').innerHTML = `<option value="all">All regions</option>` + regions.map((g) => `<option value="${esc(g)}">${esc(regionLabel(g))}</option>`).join('');
+    $('#ptorep-region').value = r.region;
+    const groups = (r.region === 'all' ? regions : [r.region])
+      .map((g) => {
+        const list = S.employees.filter((e) => regionOf(e) === g && ptoVisible(e)).sort((x, y) => x.name.localeCompare(y.name));
+        return list.length ? `<optgroup label="${esc(regionLabel(g))}">${list.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}</optgroup>` : '';
+      })
+      .join('');
+    $('#ptorep-emp').innerHTML = `<option value="">Everyone</option>${groups}`;
+    if (r.emp && !$(`#ptorep-emp option[value="${r.emp}"]`)) r.emp = '';
+    $('#ptorep-emp').value = r.emp;
+    $('#ptorep-pending').checked = r.pending;
+    $('#ptorep-callins').checked = r.callins;
+    $('#ptorep-hol').checked = r.hol;
+
+    const items = ptoRepItems(), t = ptoRepTotals(items);
+    const pl = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+    $('#ptorep-count').innerHTML = items.length
+      ? [pl(t.people.length, 'person', 'people'), pl(t.days + t.part, 'PTO day'), r.pending && t.pend && `${pl(t.pend, 'day')} pending`, r.callins && t.calls && pl(t.calls, 'call-in')].filter(Boolean).map(esc).join(' · ')
+      : `<span class="muted">No time off ${r.emp ? `for ${esc(emp(r.emp).name)} ` : ''}in this range.</span>`;
+    $('#ptorep-csv').disabled = !items.length;
+  }
+  function openPtoReport() {
+    if (!S.admin) return;
+    if (!S.ptoRep) S.ptoRep = { preset: 'month', region: 'all', emp: '', pending: true, callins: false, hol: true };
+    renderPtoRep(); // presets are worked out again from the month showing on the calendar
+
+    $('#ptorep-dialog').showModal();
+  }
+
+  function ptoRepHtml() {
+    const r = S.ptoRep, items = ptoRepItems(), t = ptoRepTotals(items);
+    const today = ymd(new Date());
+    const byDay = new Map();
+    for (const it of items) for (const ds of it.days) (byDay.get(ds) || byDay.set(ds, []).get(ds)).push(it);
+    const order = (it) => (it.kind === 'abs' ? 0 : it.x.status === 'approved' ? 1 : 2);
+    for (const list of byDay.values()) list.sort((a, b) => order(a) - order(b) || a.e.name.localeCompare(b.e.name));
+
+    const chip = (it) => {
+      const what = it.kind === 'abs' ? absenceLabel(it.x) : isPartial(it.x) ? ptoHours(it.x) : '';
+      const cls = it.kind === 'abs' ? 'abs' : it.x.status;
+      return `<div class="it ${cls}" style="--c:${esc(it.e.color)}">${esc(shortName(it.e.name))}${what ? ` <em>${esc(what)}</em>` : ''}${cls === 'pending' ? ' <em>pending</em>' : ''}</div>`;
+    };
+    const td = (ds, inMonth, label) => {
+      if (!inMonth) return '<td class="out"></td>';
+      const dow = parseYmd(ds).getDay(), inR = ds >= r.from && ds <= r.to;
+      const hols = holidaysOn(ds), closed = hols.some((h) => h.kind === 'full');
+      const list = inR ? byDay.get(ds) || [] : [];
+      const cls = [(dow === 0 || dow === 6) && 'we', !inR && 'dim', closed && 'closed', ds === today && 'today'].filter(Boolean).join(' ');
+      const holHtml = inR && r.hol ? hols.map((h) => `<div class="hol">${esc(h.name)}${h.kind === 'half' ? ` · closes ${esc(fmtTime(h.closesAt || '12:00'))}` : ''}</div>`).join('') : '';
+      return `<td class="${cls}"><div class="dn"><span>${esc(label)}</span>${list.length > 1 ? `<small>${list.length} out</small>` : ''}</div>${holHtml}${list.map(chip).join('')}</td>`;
+    };
+    const head = `<tr>${DAY_SHORT.map((d) => `<th>${esc(d)}</th>`).join('')}</tr>`;
+    const weeks = (from, to, month) => {
+      let rows = '';
+      for (let sun = addDays(from, -parseYmd(from).getDay()); sun <= to; sun = addDays(sun, 7)) {
+        let cells = '';
+        for (let i = 0; i < 7; i++) {
+          const ds = addDays(sun, i);
+          cells += td(ds, !month || ds.slice(0, 7) === month, month ? String(parseYmd(ds).getDate()) : fmtDate(ds));
+        }
+        rows += `<tr>${cells}</tr>`;
+      }
+      return `<table class="cal${month ? '' : ' wk'}"><thead>${head}</thead><tbody>${rows}</tbody></table>`;
+    };
+    let cal = '';
+    if (daysBetween(r.from, r.to) <= 14) cal = `<section class="month">${weeks(r.from, r.to, null)}</section>`;
+    else
+      for (let d = parseYmd(`${r.from.slice(0, 7)}-01`); ymd(d) <= r.to; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+        const first = ymd(d), last = ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0));
+        cal += `<section class="month"><h2>${esc(fmtDate(first, { month: 'long', year: 'numeric' }))}</h2>${weeks(first, last, first.slice(0, 7))}</section>`;
+      }
+
+    const stat = (n, one, many) => `<div class="stat"><b>${n}</b>${esc(n === 1 ? one : many)}</div>`;
+    const stats =
+      stat(t.people.length, 'person', 'people') +
+      stat(t.days, 'full PTO day', 'full PTO days') +
+      stat(t.part, 'part day', 'part days') +
+      (r.pending ? stat(t.pend, 'day pending', 'days pending') : '') +
+      (r.callins ? stat(t.calls, 'call-in', 'call-ins') : '');
+    const summary = t.people.length
+      ? `<table class="list"><thead><tr><th>Employee</th><th>Region</th><th class="n">Full PTO days</th><th class="n">Part days</th>${r.pending ? '<th class="n">Days pending</th>' : ''}${r.callins ? '<th class="n">Call-ins</th>' : ''}<th class="n">Requests</th></tr></thead><tbody>${t.people
+          .map(
+            (p) =>
+              `<tr><td><span class="dot" style="--c:${esc(p.e.color)}"></span>${esc(p.e.name)}</td><td>${esc(regionLabel(regionOf(p.e)))}</td><td class="n">${p.days}</td><td class="n">${p.part}</td>${r.pending ? `<td class="n">${p.pend}</td>` : ''}${r.callins ? `<td class="n">${p.calls}</td>` : ''}<td class="n">${p.reqs}</td></tr>`
+          )
+          .join('')}</tbody><tfoot><tr><td>Total</td><td></td><td class="n">${t.days}</td><td class="n">${t.part}</td>${r.pending ? `<td class="n">${t.pend}</td>` : ''}${r.callins ? `<td class="n">${t.calls}</td>` : ''}<td class="n">${t.reqs}</td></tr></tfoot></table>`
+      : '<p class="none">No time off in this range.</p>';
+    const detail = items.length
+      ? `<table class="list"><thead><tr><th>Employee</th><th>Dates</th><th class="n">Work days</th><th>Hours / reason</th><th>Status</th><th>Note</th><th>Approved / set by</th></tr></thead><tbody>${items
+          .map(
+            (it) =>
+              `<tr><td><span class="dot" style="--c:${esc(it.e.color)}"></span>${esc(it.e.name)}</td><td>${esc(fmtRange(it.x.start, it.x.end))}</td><td class="n">${it.days.length}</td><td>${esc(ptoRepType(it))}</td><td>${esc(ptoRepStatus(it))}</td><td>${esc(it.x.note || '')}</td><td>${esc(ptoRepBy(it))}</td></tr>`
+          )
+          .join('')}</tbody></table>`
+      : '';
+    const title = `PTO report · ${fmtRange(r.from, r.to)}`;
+    const printed = fmtDate(today, { month: 'short', day: 'numeric', year: 'numeric' });
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>
+      @page{size:landscape;margin:10mm}
+      *{box-sizing:border-box}
+      body{font:12px/1.35 'Segoe UI',system-ui,sans-serif;color:#111;margin:24px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+      .bar{display:flex;gap:8px;align-items:center;margin:-8px 0 18px;padding:10px 12px;background:#f4f4f8;border-radius:10px}
+      .bar button{font:inherit;font-weight:600;padding:7px 14px;border-radius:8px;border:1px solid #c9c9d6;background:#fff;cursor:pointer}
+      .bar button.primary{background:#4f46e5;border-color:#4f46e5;color:#fff}
+      .bar span{color:#666;margin-left:auto}
+      h1{font-size:20px;margin:0 0 2px}.sub{color:#555;margin:0 0 12px}
+      h2{font-size:15px;margin:0 0 6px}h2.sec{margin:22px 0 8px;break-after:avoid}
+      .stats{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}.stat{border:1px solid #ddd;border-radius:8px;padding:5px 10px;color:#555}.stat b{font-size:16px;color:#111;margin-right:5px}
+      .legend{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:14px;color:#555;font-size:11px}.legend .it{display:inline-block;margin:0;--c:#6366f1}
+      .month{break-inside:avoid;margin-bottom:18px}
+      table.cal{width:100%;border-collapse:collapse;table-layout:fixed}
+      .cal th{font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:#666;padding:4px;border:1px solid #ddd;background:#f6f6f8}
+      .cal td{vertical-align:top;border:1px solid #ddd;height:68px;padding:3px 4px}
+      .cal.wk td{height:130px}
+      .cal td.we{background:#fafafa}.cal td.out{background:#f1f1f3}.cal td.dim .dn{color:#bbb}.cal td.closed{background:#ececef}
+      .dn{display:flex;justify-content:space-between;gap:4px;font-size:10.5px;font-weight:600;color:#444;margin-bottom:2px}.dn small{font-weight:600;color:#888}
+      .today .dn span{color:#fff;background:#4f46e5;border-radius:9px;padding:0 5px}
+      .it{font-size:10.5px;padding:1px 4px;margin-top:2px;border-radius:4px;background:color-mix(in srgb,var(--c) 18%,#fff);border-left:3px solid var(--c);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .it em{font-style:normal;color:#555}
+      .it.pending{background:#fff;border:1px dashed var(--c);border-left:3px solid var(--c)}
+      .it.abs{background:#eceef2;border-left-color:#6b7280}
+      .hol{font-size:10px;font-weight:600;color:#444;background:#e2e3e8;border-radius:4px;padding:1px 4px;margin-top:2px}
+      table.list{width:100%;border-collapse:collapse;margin-bottom:8px}
+      .list th,.list td{text-align:left;padding:5px 8px;border-bottom:1px solid #ddd;vertical-align:top}
+      .list th{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:#666}
+      .list .n{text-align:right}.list tfoot td{font-weight:700;border-bottom:0}
+      .list tr{break-inside:avoid}
+      .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--c);margin-right:7px}
+      .none{color:#666}
+      @media print{.bar{display:none}body{margin:0}}
+      </style></head><body>
+      <div class="bar"><button class="primary" onclick="print()">Print or save as PDF</button><span>In the print window, choose <b>Save as PDF</b> to download it.</span></div>
+      <h1>${esc(title)}</h1><p class="sub">${esc(ptoRepFilters())} · Generated ${esc(printed)}</p>
+      <div class="stats">${stats}</div>
+      <div class="legend"><span><span class="it">Approved</span></span>${r.pending ? '<span><span class="it pending">Pending</span></span>' : ''}${r.callins ? '<span><span class="it abs">Call-in</span></span>' : ''}${r.hol ? '<span><span class="hol">Holiday</span></span>' : ''}<span>Only work days are shown for each person; full-day holidays are skipped.</span></div>
+      ${cal}
+      <h2 class="sec">Totals by person</h2>${summary}
+      ${detail ? `<h2 class="sec">All time off</h2>${detail}` : ''}
+      </body></html>`;
+  }
+  function openPtoReportWindow() {
+    if (!S.admin) return;
+    const w = window.open('', '_blank', 'width=1100,height=800');
+    if (!w) return toast('Allow pop-ups to open the report', 'warn');
+    w.document.write(ptoRepHtml());
+    w.document.close();
+    w.focus();
+  }
+  function downloadPtoRepCsv() {
+    if (!S.admin) return;
+    const r = S.ptoRep;
+    const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [['Employee', 'Region', 'Type', 'Status', 'Start', 'End', 'Work days in range', 'Hours / reason', 'Note', 'Approved / set by', 'On', 'Requested on'].map(q).join(',')];
+    for (const it of ptoRepItems()) {
+      const x = it.x, abs = it.kind === 'abs';
+      const by = abs ? x.setBy : x.decidedBy, at = abs ? x.setAt : x.decidedAt;
+      lines.push(
+        [it.e.name, regionLabel(regionOf(it.e)), abs ? 'Call-in' : 'PTO', ptoRepStatus(it), x.start, x.end, it.days.length, ptoRepType(it), x.note || '', by ? whoLabel(by) : '', at ? at.slice(0, 10) : '', x.createdAt ? x.createdAt.slice(0, 10) : '']
+          .map(q)
+          .join(',')
+      );
+    }
+    const who = r.emp ? emp(r.emp).name.replace(/[^\w-]+/g, '-') : r.region === 'all' ? 'everyone' : regionLabel(r.region).replace(/[^\w-]+/g, '-');
+    const url = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' }));
+    const link = Object.assign(document.createElement('a'), { href: url, download: `pto-report-${who}-${r.from}-to-${r.to}.csv` });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   // ---------- Admin → Holidays ----------
@@ -4211,13 +4672,34 @@
           toast(friendly(e), true);
         }
       }
-      if (b.id === 'btn-create') {
+      if (b.id === 'btn-retry') {
+        if (!S.pendingDir) return;
         try {
-          await connect(S.pendingDir, { create: true, samples: $('#chk-sample').checked });
-          toast(`Created ${DATA_FILE}. The admin PIN is ${DEFAULT_PIN}; change it in Admin.`);
+          await connect(S.pendingDir);
         } catch (e) {
           toast(friendly(e), true);
         }
+      }
+    });
+
+    // "Folder name doesn't match": the admin accepts a renamed team folder.
+    $('#connect-body').addEventListener('submit', async (ev) => {
+      if (ev.target.id !== 'rename-ok-form') return;
+      ev.preventDefault();
+      const dir = S.pendingDir, fh = S.pendingFh, old = S.pendingExpected;
+      if (!dir || !fh) return;
+      try {
+        const raw = JSON.parse(await (await fh.getFile()).text());
+        const hash = raw?.settings?.adminPinHash || (await sha256(DEFAULT_PIN));
+        if ((await sha256(ev.target.pin.value)) !== hash) return toast('Wrong admin PIN', true);
+        await finishConnect(dir, fh);
+        const ok = await mutate((d) => {
+          d.settings.folderName = dir.name;
+          logEvent(d, 'folder', null, 'Changed the team folder name', `${old} → ${dir.name}`, 'Admin');
+        }, `Team folder set to “${dir.name}”`);
+        if (ok) localStorage.setItem('sdh-folder-name', dir.name);
+      } catch (e) {
+        toast(friendly(e), true);
       }
     });
 
@@ -5045,6 +5527,29 @@
       else S.timecards.checked.delete(ev.target.value);
       countTimecards();
     });
+    // PTO report (PTO tab, admins and supervisors)
+    $('#ptorep-open').onclick = openPtoReport;
+    $$('#ptorep-dialog [data-close]').forEach((b) => (b.onclick = () => $('#ptorep-dialog').close()));
+    $('#ptorep-presets').addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-p]');
+      if (!b) return;
+      S.ptoRep.preset = b.dataset.p;
+      renderPtoRep();
+    });
+    for (const id of ['#ptorep-from', '#ptorep-to'])
+      $(id).addEventListener('change', () => {
+        const from = $('#ptorep-from').value, to = $('#ptorep-to').value;
+        if (!DATE_RE.test(from) || !DATE_RE.test(to)) return;
+        Object.assign(S.ptoRep, from <= to ? { from, to } : { from: to, to: from }, { preset: null });
+        renderPtoRep();
+      });
+    $('#ptorep-region').onchange = (ev) => { S.ptoRep.region = ev.target.value; renderPtoRep(); };
+    $('#ptorep-emp').onchange = (ev) => { S.ptoRep.emp = ev.target.value; renderPtoRep(); };
+    $('#ptorep-pending').onchange = (ev) => { S.ptoRep.pending = ev.target.checked; renderPtoRep(); };
+    $('#ptorep-callins').onchange = (ev) => { S.ptoRep.callins = ev.target.checked; renderPtoRep(); };
+    $('#ptorep-hol').onchange = (ev) => { S.ptoRep.hol = ev.target.checked; renderPtoRep(); };
+    $('#ptorep-go').onclick = openPtoReportWindow;
+    $('#ptorep-csv').onclick = downloadPtoRepCsv;
     $('#gaps-open').onclick =() => $('#gaps-dialog').showModal();
     $$('#gaps-dialog [data-close]').forEach((b) => (b.onclick = () => $('#gaps-dialog').close()));
     $('#adj-range').onchange = (ev) => {
@@ -5342,6 +5847,30 @@
       const name = ev.target.adminName.value.trim().replace(/\s+/g, ' ').slice(0, 60);
       const ok = await mutate((d) => { d.settings.adminName = name; }, name ? 'Admin name saved' : 'Admin name cleared');
       if (ok) S.adminNameDirty = false;
+    };
+
+    // Team folder name (Admin → Team folder)
+    $('#folder-form').folderName.addEventListener('input', () => (S.folderDirty = true));
+    $('#folder-form').onsubmit = async (ev) => {
+      ev.preventDefault();
+      if (!isAdmin()) return;
+      const name = ev.target.folderName.value.trim().replace(/\s+/g, ' ');
+      if (!name) return toast('Enter the folder name', true);
+      if (name.length > 120) return toast('That name is too long', true);
+      if (/[\\/:*?"<>|]/.test(name)) return toast('A folder name can\'t contain \\ / : * ? " < > |', true);
+      const old = teamFolder();
+      if (sameFolder(name, old)) {
+        S.folderDirty = false;
+        return renderAdmin();
+      }
+      const ok = await mutate((d) => {
+        d.settings.folderName = sameFolder(name, FOLDER_NAME) ? '' : name;
+        logEvent(d, 'folder', null, 'Changed the team folder name', `${old} → ${name}`);
+      }, sameFolder(name, S.dir?.name) ? `Team folder set to “${name}”` : `Saved. Now rename the folder in Teams to “${name}”`);
+      if (ok) {
+        S.folderDirty = false;
+        localStorage.setItem('sdh-folder-name', teamFolder());
+      }
     };
 
     // regions: add / remove

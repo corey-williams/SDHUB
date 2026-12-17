@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" href="app-icon-192.png?v=6" />
   <!-- ?v= on styles.css and app.js: changed with each update, so a new page
        never runs with an old cached app.js or styles.css (or the other way round). -->
-  <link rel="stylesheet" href="styles.css?v=20261211-6" />
+  <link rel="stylesheet" href="styles.css?v=20261217-3" />
   <!-- Dark mode is set before the page draws, so it never flashes light first. -->
   <script>try { if (localStorage.getItem('sdh-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) {}</script>
 </head>
@@ -148,6 +148,10 @@
         <div class="cal-toolbar">
           <h1 id="cal-title">Month</h1>
           <div class="cal-nav">
+            <button type="button" class="btn ghost sm ptorep-btn" id="ptorep-open" hidden title="Download a PTO report with a calendar view">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+              Report
+            </button>
             <button class="btn ghost icon" id="cal-prev" aria-label="Previous month">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 6l-6 6 6 6"/></svg>
             </button>
@@ -358,9 +362,9 @@
       <div id="admin-panel" hidden>
         <div class="banner" id="conflict-banner" hidden>
           <div>
-            <b>OneDrive found a sync conflict.</b>
-            Someone's change was saved to a separate copy instead of <code>data.json</code>: <span id="conflict-files"></span>.
-            Open that file in Notepad and re-enter anything missing here, then delete the copy.
+            <b>A OneDrive conflict copy needs a look.</b>
+            Copies like this are normally merged into <code>data.json</code> and deleted automatically, but this one couldn't be (it's from before automatic merging, or it can't be read): <span id="conflict-files"></span>.
+            Open it in Notepad, re-enter anything missing here, then delete the copy.
           </div>
           <button class="btn ghost sm" id="recheck-conflicts">Check again</button>
         </div>
@@ -533,6 +537,18 @@
               </div>
             </form>
             <p class="muted small note">The PIN keeps admin buttons out of the way, but it isn't real security: anyone who can edit the shared folder can change <code>data.json</code>. Limit edit access to the folder if that matters. Changing it re-encrypts all supervisor PINs automatically.</p>
+          </div>
+          <div class="card pin-card admin-only">
+            <div class="card-head"><h2>Team folder</h2></div>
+            <form id="folder-form" autocomplete="off">
+              <span class="label">Folder name</span>
+              <div class="pin-row">
+                <input name="folderName" maxlength="120" class="folder-input" spellcheck="false" />
+                <button class="btn ghost sm" type="submit">Save</button>
+              </div>
+            </form>
+            <p class="muted small note" id="folder-current"></p>
+            <p class="muted small note">The page only works from a folder with exactly this name, so nobody saves to a second <code>data.json</code> somewhere else. If the folder is renamed in Teams, update this to match. If the folder is renamed first, the page will ask for the admin PIN to accept the new name. People who are already connected keep working; anyone connecting afterwards (or after the rename) picks the folder with the new name.</p>
           </div>
         </div>
       </div>
@@ -708,6 +724,50 @@
       </button>
     </div>
     <div id="cov-alerts" class="list gaps-list"></div>
+  </div></dialog>
+
+  <!-- PTO report (PTO tab → Report, admins and supervisors) -->
+  <dialog id="ptorep-dialog" class="mid-dialog ptorep-dialog"><div class="dialog-body">
+    <div class="dialog-head">
+      <div>
+        <h2>PTO report</h2>
+        <p class="muted small">A calendar of time off, with totals per person.</p>
+      </div>
+      <button type="button" class="btn ghost icon" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="ptorep-field">
+      <span class="ptorep-label">Range</span>
+      <div class="seg ptorep-presets" id="ptorep-presets">
+        <button type="button" data-p="week">Week</button>
+        <button type="button" data-p="month">Month</button>
+        <button type="button" data-p="3">3 months</button>
+        <button type="button" data-p="6">6 months</button>
+        <button type="button" data-p="year">Year</button>
+        <button type="button" data-p="all">All</button>
+      </div>
+      <p class="muted small" id="ptorep-anchor"></p>
+    </div>
+    <div class="row2">
+      <label>From <input type="date" id="ptorep-from" /></label>
+      <label>To <input type="date" id="ptorep-to" /></label>
+    </div>
+    <div class="row2">
+      <label>Region <select id="ptorep-region"></select></label>
+      <label>Person <select id="ptorep-emp"></select></label>
+    </div>
+    <div class="ptorep-checks">
+      <label class="toggle"><input type="checkbox" id="ptorep-pending" checked /> Pending requests</label>
+      <label class="toggle"><input type="checkbox" id="ptorep-callins" /> Call-ins (sick, late…)</label>
+      <label class="toggle"><input type="checkbox" id="ptorep-hol" checked /> Holidays</label>
+    </div>
+    <p class="ptorep-count" id="ptorep-count"></p>
+    <div class="dialog-foot">
+      <button type="button" class="btn ghost" id="ptorep-csv">Download CSV</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn primary" id="ptorep-go">Open report</button>
+    </div>
   </div></dialog>
 
   <dialog id="timecards-dialog" class="mid-dialog"><div class="dialog-body">
@@ -1086,6 +1146,6 @@
       setTimeout(show, 12000);
     })();
   </script>
-  <script src="app.js?v=20261211-6"></script>
+  <script src="app.js?v=20261217-3"></script>
 </body>
 </html>

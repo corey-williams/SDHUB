@@ -625,6 +625,17 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .rep-name { display: flex; align-items: center; gap: 10px; font-weight: 600; min-width: 0; }
 .rep-name .avatar { width: 26px; height: 26px; font-size: 10.5px; }
 .rep-item .tag.absent { min-width: 92px; text-align: center; }
+
+/* PTO report (PTO tab → Report) */
+.ptorep-btn { display: inline-flex; align-items: center; gap: 6px; margin-right: 6px; }
+.ptorep-btn[hidden] { display: none; }
+.ptorep-dialog { width: min(560px, calc(100vw - 32px)); }
+.ptorep-field { display: flex; flex-direction: column; gap: 6px; }
+.ptorep-label { font-size: 12px; font-weight: 600; color: var(--muted); }
+.ptorep-presets { flex-wrap: wrap; align-self: flex-start; }
+.ptorep-dialog .ptorep-field p { margin: 0; }
+.ptorep-checks { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.ptorep-count { margin: 0; font-size: 13px; font-weight: 600; }
 @media (max-width: 760px) {
   .rep-table { --cols: minmax(130px, 1fr) 50px 50px; }
   .rep-row > :nth-child(n + 4) { display: none; }
@@ -986,6 +997,15 @@ body.is-supervisor .admin-only { display: none !important; }
 #admin-name-form { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
 #admin-name-form .note { margin: 0; }
 .pin-row input.paging-input { width: auto; max-width: none; flex: 1; min-width: 240px; }
+/* Admin → Team folder */
+#folder-form { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
+.pin-row input.folder-input { font-family: inherit; letter-spacing: normal; width: auto; max-width: none; flex: 1; min-width: 240px; }
+#folder-current:empty { display: none; }
+.folder-warn { color: var(--bad-text); }
+/* Connect screen: admin accepts a renamed folder */
+.rename-ok { margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
+.rename-ok p { margin: 0; }
+.rename-ok .pin-row input { flex: 1; width: auto; max-width: none; }
 .rt-row[draggable] { cursor: grab; }
 .rt-row .drag-handle { display: inline-flex; color: var(--muted); opacity: .6; margin-left: -2px; }
 .rt-row:hover .drag-handle { opacity: 1; }
