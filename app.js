@@ -131,10 +131,6 @@
     const m = ((min % 1440) + 1440) % 1440;
     return fmtTime(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
   }
-  // "6", "6:30" (no AM/PM), for tight spaces like a short covering bar.
-  function shortTime(min) {
-    return minToTime(min).replace(/\s?[AP]M$/i, '');
-  }
   function shiftEndMin(shift) {
     // A shift that ends at or before it starts runs past midnight.
     const s = toMin(shift.start), e = toMin(shift.end);
@@ -620,6 +616,8 @@
 
   const LUNCH_ICON = `<svg class="lunch-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 2v6a3 3 0 0 0 6 0V2"/><path d="M8 2v20"/><path d="M19 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3zm0 0v7"/></svg>`;
   // Pause symbol, used for breaks on the shift bars.
+  // Two arrows going opposite ways: on a split shift bar (covering another region).
+  const SPLIT_ICON = `<svg class="split-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h15"/><path d="m15 4 4 4-4 4"/><path d="M20 16H5"/><path d="m9 12-4 4 4 4"/></svg>`;
   const BREAK_ICON = `<svg class="lunch-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg>`;
   function fmtBreak(b) {
     return `${fmtTime(b.start)} – ${minToTime(toMin(b.start) + b.mins)}`;
@@ -2671,9 +2669,7 @@
       const workBars = segs
         .map(
           ([s, e], i) =>
-            `<div class="${cls}${outs.some((x) => x.to === s) ? ' join-l' : ''}${outs.some((x) => x.from === e) ? ' join-r' : ''}" data-emp="${w.e.id}" data-from="${s}" data-to="${e}" style="--c:${w.e.color};left:${pct(s)}%;width:${pct(e) - pct(s)}%" title="${esc(tip)}"><span class="tl-label"><span class="lab-hrs" data-fit="${esc(`${segText(s, e)}|${shortTime(s)}–${shortTime(e)}`)}">${segText(s, e)}</span>${
-              o && i === 0 ? (w.shift.extra ? ' <em>extra shift</em>' : '<b class="adj-star">*</b>') : ''
-            }</span>${blocksIn(s, e)}</div>`
+            `<div class="${cls}${outs.some((x) => x.to === s) ? ' join-l' : ''}${outs.some((x) => x.from === e) ? ' join-r' : ''}" data-emp="${w.e.id}" data-from="${s}" data-to="${e}" style="--c:${w.e.color};left:${pct(s)}%;width:${pct(e) - pct(s)}%" title="${esc(tip)}">${blocksIn(s, e)}</div>`
         )
         .join('');
       // The out bars, with a small gap on any side that touches a worked bar.
@@ -2688,23 +2684,27 @@
             const { sp, region } = x;
             const rep = sp.repeat !== 'none' ? '↻ ' : '';
             const tipS = `${w.e.name}: covering ${region}, ${hrs}${sp.repeat !== 'none' ? ` (${sp.repeat === 'daily' ? 'every day' : 'every week'})` : ''}${sp.setBy ? `\n${byLine('Set', sp.setBy, sp.setAt)}` : ''}${S.admin ? '\nClick to change or remove' : ''}`;
-            // The region name shortens to fit ("Gundersen" → "Gun" → "G"); see placeBarLabels().
-            const fit = [`${rep}${region}`, region, region.slice(0, 3), region.slice(0, 2), region.slice(0, 1)].join('|');
-            return `<div class="tl-bar out-bar split-out${S.admin ? ' editable' : ''}${join}" data-split="${sp.id}" data-split-emp="${w.e.id}" style="--c:${w.e.color};--r:${REGION_COLORS[region]};${pos}" title="${esc(tipS)}"><span class="late-text"><b data-fit="${esc(fit)}">${rep}${esc(region)}</b><span class="late-hrs"> ${hrs}</span></span></div>`;
+            // Just the swap icon, in the covered region's color (the tooltip names the region and hours).
+            return `<div class="tl-bar out-bar split-out${S.admin ? ' editable' : ''}${join}" data-split="${sp.id}" data-split-emp="${w.e.id}" style="--c:${w.e.color};--r:${REGION_COLORS[region]};${pos}" title="${esc(tipS)}"><span class="late-text">${SPLIT_ICON}</span></div>`;
           }
           if (x.kind === 'pto') {
             const p = x.p;
             const tipP = `${w.e.name}: PTO, ${hrs}${p.note ? `\n${p.note}` : ''}${p.decidedBy ? `\n${byLine('Approved', p.decidedBy, p.decidedAt)}` : ''}\nClick to see the request`;
-            return `<div class="tl-bar out-bar pto-out editable${join}" data-pto="${p.id}" style="--c:${w.e.color};${pos}" title="${esc(tipP)}"><span class="late-text"><b>PTO</b><span class="late-hrs"> ${hrs}</span></span></div>`;
+            return `<div class="tl-bar out-bar pto-out editable${join}" data-pto="${p.id}" style="--c:${w.e.color};${pos}" title="${esc(tipP)}"><span class="late-text"><b>PTO</b></span></div>`;
           }
           const { a, leaving } = x;
           const what = leaving ? reasonText(a, S.homeDate) : 'Late';
           const tipL = `${w.e.name}: ${what}, ${hrs}${leaving ? '' : ` (in at ${fmtTime(a.arriveAt)})`}${a.note ? `\n${a.note}` : ''}${a.setBy ? `\n${byLine('Set', a.setBy, a.setAt)}` : ''}${S.admin ? '\nClick to change or remove' : ''}`;
-          return `<div class="tl-bar out-bar late-bar${S.admin ? ' editable' : ''}${join}" data-late-emp="${w.e.id}" style="--c:${w.e.color};${pos}" title="${esc(tipL)}"><span class="late-text"><b>${esc(what)}</b><span class="late-hrs"> ${hrs}</span></span></div>`;
+          return `<div class="tl-bar out-bar late-bar${S.admin ? ' editable' : ''}${join}" data-late-emp="${w.e.id}" style="--c:${w.e.color};${pos}" title="${esc(tipL)}"><span class="late-text"><b>${esc(what)}</b></span></div>`;
         })
         .join('');
+      // The bars carry no text hours: the line under their name gives the hours
+      // they're here today (first arrival to last finish), and nothing else.
+      // The tooltip has the scheduled hours and any adjusted-hours note.
+      const hereText = segs.length ? (outs.length ? `${minToTime(segs[0][0])} – ${minToTime(segs[segs.length - 1][1])}` : label) : 'Out';
+      const subTip = [`Here ${hereText}${outs.length ? ` (scheduled ${label})` : ''}`, o && (w.shift.extra ? 'Extra shift' : 'Adjusted hours'), o?.note].filter(Boolean).join('\n');
       return `<div class="tl-row">
-        <div class="tl-who">${avatar(w.e, 'sm')}<div class="tl-names"><div class="tl-name" title="${esc(w.e.name)}">${esc(w.e.name)}</div><div class="tl-sub">${esc(o?.note || w.e.role || '')}</div></div></div>
+        <div class="tl-who">${avatar(w.e, 'sm')}<div class="tl-names"><div class="tl-name" title="${esc(w.e.name)}">${esc(w.e.name)}</div><div class="tl-sub tl-hours" title="${esc(subTip)}">${esc(hereText)}</div></div></div>
         <div class="tl-track">${workBars}${outBars}</div>
       </div>`;
     };
@@ -2715,11 +2715,11 @@
       const bars = spans
         .map(
           (x) =>
-            `<div class="tl-bar visit${S.admin ? ' editable' : ''}" data-split="${x.sp.id}" data-visit-emp="${w.e.id}" style="--c:${w.e.color};--r:${REGION_COLORS[regionOf(w.e)]};left:${pct(x.from)}%;width:${pct(x.to) - pct(x.from)}%" title="${esc(w.e.name)} from ${esc(home)} covering ${esc(x.region)}: ${minToTime(x.from)} – ${minToTime(x.to)}${S.admin ? '\nClick to change or remove' : ''}"><span data-fit="${esc(`${minToTime(x.from)} – ${minToTime(x.to)}|${shortTime(x.from)}–${shortTime(x.to)}`)}">${minToTime(x.from)} – ${minToTime(x.to)}</span></div>`
+            `<div class="tl-bar visit${S.admin ? ' editable' : ''}" data-split="${x.sp.id}" data-visit-emp="${w.e.id}" style="--c:${w.e.color};--r:${REGION_COLORS[regionOf(w.e)]};left:${pct(x.from)}%;width:${pct(x.to) - pct(x.from)}%" title="${esc(w.e.name)} from ${esc(home)} covering ${esc(x.region)}: ${minToTime(x.from)} – ${minToTime(x.to)}${S.admin ? '\nClick to change or remove' : ''}">${SPLIT_ICON}</div>`
         )
         .join('');
       return `<div class="tl-row tl-visit">
-        <div class="tl-who">${avatar(w.e, 'sm')}<div class="tl-names"><div class="tl-name" title="${esc(w.e.name)}">${esc(w.e.name)}</div><div class="tl-sub" title="Covering from ${esc(home)}, ${spans.map((x) => `${minToTime(x.from)} – ${minToTime(x.to)}`).join(', ')}">Covering ${spans.map((x) => `${shortTime(x.from)}–${shortTime(x.to)}`).join(', ')} from ${esc(home)}</div></div></div>
+        <div class="tl-who">${avatar(w.e, 'sm')}<div class="tl-names"><div class="tl-name" title="${esc(w.e.name)}">${esc(w.e.name)}</div><div class="tl-sub tl-hours" title="Covering from ${esc(home)}">${spans.map((x) => `${minToTime(x.from)} – ${minToTime(x.to)}`).join(', ')}</div></div></div>
         <div class="tl-track">${bars}</div>
       </div>`;
     };
@@ -2797,72 +2797,16 @@
     placeBarLabels();
   }
 
-  // The hours always sit at the start of the bar. When a meeting, break,
-  // or lunch block is underneath, they get a small solid badge
-  // so they stay readable on top of it.
+  // Late / Leaving early / PTO bars: a narrower label style when the word
+  // doesn't fit (the tooltip always has everything).
   function placeBarLabels() {
-    for (const bar of $$('#timeline .tl-bar')) {
+    for (const bar of $$('#timeline .out-bar')) {
       if (!bar.clientWidth) continue; // Home isn't on screen; redone when it is
-      // Late / Leaving early / PTO / split shift bar: drop the hours (tooltip
-      // keeps them) when they don't fit. A split's region name then shortens
-      // ("Gundersen" → "Gun" → "G"), or only its color shows.
-      if (bar.classList.contains('out-bar')) {
-        bar.classList.remove('compact');
-        const txt = $('.late-text', bar);
-        const name = $('b[data-fit]', bar);
-        if (name) name.textContent = name.dataset.fit.split('|')[0];
-        if (txt && txt.scrollWidth > txt.clientWidth + 1) {
-          bar.classList.add('compact');
-          if (name) fitText(name, txt.clientWidth);
-        }
-        continue;
-      }
-      // Dashed "covering" bar: "6 AM – 6:30 AM", or "6–6:30" when that won't fit.
-      if (bar.classList.contains('visit')) {
-        const sp = $('span[data-fit]', bar);
-        if (sp) fitText(sp, bar.clientWidth - 8);
-        continue;
-      }
-      const lab = $('.tl-label', bar);
-      if (!lab) continue;
-      // A short bar: the hours as "4–5" instead of "4 PM – 5 PM", or none.
-      const hrsEl = $('.lab-hrs[data-fit]', lab);
-      if (hrsEl) {
-        hrsEl.textContent = hrsEl.dataset.fit.split('|')[0];
-        const extra = lab.offsetWidth - hrsEl.offsetWidth;
-        fitText(hrsEl, bar.clientWidth - 12 - extra);
-      }
-      // Blocks hidden because they fall in hours they missed (late / left early) don't count.
-      const blocks = [...bar.children].filter((c) => c !== lab && /\b(mtg|brk|split)\b/.test(c.className) && c.offsetWidth > 0);
-      blocks.forEach((c) => {
-        c.style.paddingLeft = '';
-        c.classList.remove('name-hidden');
-      });
-      lab.classList.remove('over');
-      const covered = blocks.filter((c) => c.offsetLeft < lab.offsetLeft + lab.offsetWidth + 4);
-      lab.classList.toggle('over', covered.length > 0);
-      // A meeting or Late block under the badge: start its name after the badge.
-      // If there's no room left for the name, hide it instead: padding a short
-      // block would stretch it past its real end time.
-      const end = lab.offsetLeft + lab.offsetWidth + 4;
-      for (const c of covered) {
-        if (!c.classList.contains('mtg') || end <= c.offsetLeft) continue;
-        const pad = end - c.offsetLeft;
-        if (c.offsetWidth - pad >= 28) c.style.paddingLeft = `${pad}px`;
-        else c.classList.add('name-hidden');
-      }
+      bar.classList.remove('compact');
+      const txt = $('.late-text', bar);
+      if (txt && txt.scrollWidth > txt.clientWidth + 1) bar.classList.add('compact');
     }
   }
-  // Puts the longest of the span's data-fit options ("|"-separated, longest
-  // first) that fits in room pixels, or nothing if none do.
-  function fitText(span, room) {
-    for (const t of span.dataset.fit.split('|')) {
-      span.textContent = t;
-      if (span.scrollWidth <= room) return;
-    }
-    span.textContent = '';
-  }
-
   function renderStartGroups(working) {
     const el = $('#start-groups');
     if (!working.length) {

@@ -409,6 +409,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .tl-names { min-width: 0; flex: 1; }
 .tl-name { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tl-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Their hours today, when the bar is split into pieces (late, PTO, split shifts). */
+.tl-sub.tl-hours { color: var(--ink); font-weight: 600; }
 .tl-track {
   position: relative; height: 34px;
   background-image: repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px calc(100% / var(--hours)));
@@ -440,14 +442,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .tl-bar.out-bar .late-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-bar.out-bar b { font-weight: 800; text-transform: uppercase; letter-spacing: .04em; font-size: 10.5px; }
 .tl-bar.out-bar.compact { padding: 0 3px; }
-.tl-bar.out-bar.compact .late-hrs { display: none; }
 .tl-bar.out-bar.compact b { text-transform: none; letter-spacing: 0; }
-.tl-bar .adj-star { font-weight: 800; font-size: 14px; margin-left: 1px; color: var(--c); }
-.tl-bar em { font-style: normal; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; margin-left: 6px; padding: 1px 5px; border-radius: 4px; background: var(--c); color: #fff; }
-/* Layers inside a shift bar, bottom to top: split-shift color, breaks/lunch
-   (see-through stripes), the hours label and split label, then meetings,
-   Late/Leaving early and PTO blocks. */
-.tl-bar { isolation: isolate; }
+/* Layers inside a shift bar, bottom to top: breaks/lunch (see-through stripes), then meetings. */
+.tl-bar { isolation: isolate; z-index: 1; } /* above the Now line */
 .mtg {
   position: absolute; top: 0; bottom: 0; z-index: 3; cursor: pointer;
   display: flex; align-items: center; padding: 0 5px; overflow: hidden; min-width: 0;
@@ -464,23 +461,6 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 }
 :root[data-theme="dark"] .mtg:hover { filter: brightness(1.12); }
 .mtg-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
-/* Too short to show its name next to the hours label (the tooltip still has it). */
-.mtg.name-hidden .mtg-name { visibility: hidden; }
-/* The hours label keeps the bar's own background, so it stays readable over breaks. */
-/* The hours, always at the start of the bar. */
-.tl-bar > .tl-label {
-  position: absolute; top: 0; bottom: 0; left: 8px; z-index: 2;
-  display: flex; align-items: center; white-space: nowrap; pointer-events: none;
-}
-/* Something underneath (set by placeBarLabels()): a small solid badge on top. */
-.tl-bar > .tl-label.over {
-  z-index: 4; top: 50%; bottom: auto; left: 4px; transform: translateY(-50%);
-  padding: 1px 6px; border-radius: 5px;
-  background: color-mix(in srgb, var(--c) 16%, var(--mix)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--c) 45%, var(--mix));
-}
-.tl-bar.pending > .tl-label.over { background: var(--surface); }
-/* Inline-block so fitText() can measure it on short bars. */
-.tl-label .lab-hrs { display: inline-block; white-space: nowrap; }
 /* Breaks and lunch use the employee's own color (--c from the bar) in
    see-through diagonal stripes, so a split shift's color shows through. */
 .brk {
@@ -888,7 +868,8 @@ body.is-supervisor .admin-only { display: none !important; }
   display: grid; place-items: center; border-radius: 6px; font-size: 11px; font-weight: 700; color: var(--accent-text);
   background: color-mix(in srgb, var(--accent) calc(var(--a) * 55%), var(--surface-2));
 }
-.tl-now { position: absolute; top: 24px; bottom: 44px; left: calc(var(--who) + (100% - var(--who)) * var(--x) / 100); width: 2px; background: var(--bad); border-radius: 2px; pointer-events: none; }
+/* z-index 0, under the shift bars (z-index 1), so the line runs behind them. */
+.tl-now { position: absolute; z-index: 0; top: 24px; bottom: 44px; left: calc(var(--who) + (100% - var(--who)) * var(--x) / 100); width: 2px; background: var(--bad); border-radius: 2px; pointer-events: none; }
 .tl-now span { position: absolute; top: -18px; left: 50%; transform: translateX(-50%); font-size: 10px; font-weight: 700; color: #fff; background: var(--bad); padding: 1px 5px; border-radius: 5px; }
 
 .sg-wrap { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
@@ -921,18 +902,21 @@ body.is-supervisor .admin-only { display: none !important; }
 
 .pto-bar.partial b { font-weight: 600; opacity: .8; margin-left: 3px; }
 
-/* Split shifts on the Home graph: their own solid bar in the covered region's
-   color, beside the hours they work in their own region. */
+/* Split shifts on the Home graph. On their own row the covered time is away
+   from their normal shift, so it's dashed like Late / PTO, in the covered
+   region's color, beside the hours they work in their own region. */
 .tl-bar.out-bar.split-out {
-  border-style: solid; border-color: var(--r);
-  background: color-mix(in srgb, var(--r) 20%, var(--mix));
+  border-style: dashed; border-color: var(--r);
+  background: repeating-linear-gradient(135deg, var(--surface) 0 5px, color-mix(in srgb, var(--r) 16%, var(--surface)) 5px 10px);
   color: color-mix(in srgb, var(--r) 75%, var(--ink));
 }
 .tl-bar.split-out.editable:hover { box-shadow: 0 0 0 2px var(--r); }
-/* Inline-block so fitText() can measure the region name. */
-.tl-bar.split-out b { display: inline-block; vertical-align: bottom; max-width: 100%; overflow: hidden; }
-.tl-bar.visit { background: var(--surface); border: 1.5px dashed var(--c); color: color-mix(in srgb, var(--c) 72%, var(--ink)); padding: 0 4px; justify-content: center; }
-.tl-bar.visit span { overflow: hidden; white-space: nowrap; }
+.tl-bar.split-out .late-text { display: flex; align-items: center; gap: 3px; }
+.split-ico { width: 14px; height: 14px; flex: none; }
+.tl-bar.split-out { padding: 0; }
+/* In the region they're covering they're on shift there: a solid bar like any
+   other shift, in their own color, with the same swap icon. */
+.tl-bar.visit { padding: 0; justify-content: center; }
 /* Split shift window: which existing split is being edited. */
 .split-existing { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); font-size: 12.5px; font-weight: 600; color: var(--accent); }
 .split-existing[hidden] { display: none; }
