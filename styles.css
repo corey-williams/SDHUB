@@ -427,6 +427,18 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .tl-bar.pending { background: var(--surface); border: 1.5px dashed var(--warn); color: var(--pto-text); }
 .tl-bar.editable { cursor: pointer; transition: box-shadow .12s, filter .12s; }
 .tl-bar.editable:hover { box-shadow: 0 0 0 2px var(--c); filter: brightness(.97); }
+/* Late / Leaving early: the missed hours, as their own dashed, striped bar
+   beside the hours they're actually there. */
+.tl-bar.late-bar {
+  border-style: dashed; padding: 0 8px; font-size: 11px; justify-content: center;
+  background: repeating-linear-gradient(135deg, var(--surface) 0 5px, color-mix(in srgb, var(--c) 14%, var(--surface)) 5px 10px);
+  color: color-mix(in srgb, var(--c) 70%, var(--ink));
+}
+.tl-bar.late-bar .late-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-bar.late-bar b { font-weight: 800; text-transform: uppercase; letter-spacing: .04em; font-size: 10.5px; }
+.tl-bar.late-bar.compact { padding: 0 3px; }
+.tl-bar.late-bar.compact .late-hrs { display: none; }
+.tl-bar.late-bar.compact b { text-transform: none; letter-spacing: 0; }
 .tl-bar .adj-star { font-weight: 800; font-size: 14px; margin-left: 1px; color: var(--c); }
 .tl-bar em { font-style: normal; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; margin-left: 6px; padding: 1px 5px; border-radius: 4px; background: var(--c); color: #fff; }
 /* Layers inside a shift bar, bottom to top: split-shift color, breaks/lunch

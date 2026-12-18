@@ -2597,15 +2597,29 @@
     }
 
     const row = (w) => {
-      const s = toMin(w.shift.start), e = shiftEndMin(w.shift);
       const label = `${fmtTime(w.shift.start)} – ${fmtTime(w.shift.end)}`;
       const o = w.shift.override;
       const cls = ['tl-bar', 'editable', w.pending && 'pending', o && 'adjusted'].filter(Boolean).join(' ');
+      // Late / leaving early: the main bar covers only the hours they're
+      // actually there, and the missed hours get their own dashed bar beside it.
+      const lates = lateSpans(w.e, S.homeDate, w.shift);
+      const lt = lates[0];
+      let s = toMin(w.shift.start), e = shiftEndMin(w.shift);
+      if (lt) {
+        if (lt.leaving) e = lt.from;
+        else s = lt.to;
+      }
+      const worked = e > s;
+      // Position of a block inside the main bar, clipped to the hours worked.
+      const at = (from, to) => {
+        const a = Math.max(from, s), b = Math.min(to, e);
+        return b > a ? `left:${((a - s) / (e - s)) * 100}%;width:${((b - a) / (e - s)) * 100}%` : 'display:none';
+      };
       const mtgs = meetingSpans(w.e, S.homeDate, w.shift);
       const blocks = mtgs
         .map(
           ({ m, from, to }) =>
-            `<div class="mtg" data-mtg="${m.id}" style="left:${((from - s) / (e - s)) * 100}%;width:${((to - from) / (e - s)) * 100}%" title="${esc(m.title)}: ${fmtTime(m.startTime)} – ${fmtTime(m.endTime)}${
+            `<div class="mtg" data-mtg="${m.id}" style="${at(from, to)}" title="${esc(m.title)}: ${fmtTime(m.startTime)} – ${fmtTime(m.endTime)}${
               m.repeat && m.repeat !== 'none' ? `\n${esc(repeatLabel(m.repeat, m.date))}${m.until ? ` until ${esc(fmtDate(m.until))}` : ''}` : ''
             }\nClick to edit"><span class="mtg-name">${m.repeat && m.repeat !== 'none' ? '↻ ' : ''}${esc(m.title)}</span></div>`
         )
@@ -2616,39 +2630,42 @@
       const brkBlocks = brks
         .map(
           ({ b, from, to }) =>
-            `<div class="brk ${b.kind}" style="left:${((from - s) / (e - s)) * 100}%;width:${((to - from) / (e - s)) * 100}%" title="${b.label}: ${esc(fmtBreak(b) + bdTip)}">${b.kind === 'lunch' ? LUNCH_ICON : BREAK_ICON}</div>`
+            `<div class="brk ${b.kind}" style="${at(from, to)}" title="${b.label}: ${esc(fmtBreak(b) + bdTip)}">${b.kind === 'lunch' ? LUNCH_ICON : BREAK_ICON}</div>`
         )
         .join('');
       // Partial-day PTO: the hours they're out, labeled PTO.
       const ptoBlocks = ptoSpans(w.e, S.homeDate, w.shift)
         .map(
           ({ p, from, to }) =>
-            `<div class="ptob" style="left:${((from - s) / (e - s)) * 100}%;width:${((to - from) / (e - s)) * 100}%" title="PTO: ${esc(ptoHours(p))}${p.note ? ` — ${esc(p.note)}` : ''}"><span>PTO</span></div>`
+            `<div class="ptob" style="${at(from, to)}" title="PTO: ${esc(ptoHours(p))}${p.note ? ` — ${esc(p.note)}` : ''}"><span>PTO</span></div>`
         )
         .join('');
-      // Late / leaving early: striped like a meeting. For Late, the bar's hours label moves past it.
-      const lates = lateSpans(w.e, S.homeDate, w.shift);
-      const lt = lates[0];
       // Shown hours are the time they're actually there.
-      const shownLabel = !lt ? label : lt.leaving ? `${fmtTime(w.shift.start)} – ${fmtTime(lt.a.arriveAt)}` : `${fmtTime(lt.a.arriveAt)} – ${fmtTime(w.shift.end)}`;
-      const lateBlocks = lates
-        .map(
-          ({ a, from, to, leaving }) =>
-            `<div class="mtg late-block" style="left:${((from - s) / (e - s)) * 100}%;width:${((to - from) / (e - s)) * 100}%" title="${leaving ? `${reasonText(a, S.homeDate)} at ${fmtTime(a.arriveAt)}` : `Late: in at ${fmtTime(a.arriveAt)}`}${a.note ? ` — ${esc(a.note)}` : ''}${a.setBy ? `\n${esc(byLine('Set', a.setBy, a.setAt))}` : ''}"><span class="mtg-name">${leaving ? reasonText(a, S.homeDate) : 'Late'}</span></div>`
-        )
-        .join('');
+      const shownLabel = !lt ? label : `${minToTime(s)} – ${minToTime(e)}`;
+      // The missed hours, as their own bar: "Late · 6 AM – 7 AM" before, or
+      // "Leaving early · 3 PM – 5 PM" after. A small gap keeps the two apart.
+      const lateBar = lt
+        ? (() => {
+            const { a, from, to, leaving } = lt;
+            const what = leaving ? reasonText(a, S.homeDate) : 'Late';
+            const gap = worked ? 3 : 0;
+            const pos = leaving ? `left:calc(${pct(from)}% + ${gap}px);width:calc(${pct(to) - pct(from)}% - ${gap}px)` : `left:${pct(from)}%;width:calc(${pct(to) - pct(from)}% - ${gap}px)`;
+            const tipL = `${w.e.name}: ${what}, ${minToTime(from)} – ${minToTime(to)}${leaving ? '' : ` (in at ${fmtTime(a.arriveAt)})`}${a.note ? `\n${a.note}` : ''}${a.setBy ? `\n${byLine('Set', a.setBy, a.setAt)}` : ''}${S.admin ? '\nClick to change or remove' : ''}`;
+            return `<div class="tl-bar late-bar${S.admin ? ' editable' : ''}" data-late-emp="${w.e.id}" style="--c:${w.e.color};${pos}" title="${esc(tipL)}"><span class="late-text"><b>${esc(what)}</b><span class="late-hrs"> ${minToTime(from)} – ${minToTime(to)}</span></span></div>`;
+          })()
+        : '';
       // Split shift: the part worked for another region, in that region's color.
       const splits = splitSpans(w.e, S.homeDate, w.shift);
       const splitBlocks = splits
         .map(
           ({ sp, region, from, to }) =>
-            `<div class="split" data-split="${sp.id}" style="--r:${REGION_COLORS[region]};left:${((from - s) / (e - s)) * 100}%;width:${((to - from) / (e - s)) * 100}%" title="Covering ${esc(region)}: ${minToTime(from)} – ${minToTime(to)}${
+            `<div class="split" data-split="${sp.id}" style="--r:${REGION_COLORS[region]};${at(from, to)}" title="Covering ${esc(region)}: ${minToTime(from)} – ${minToTime(to)}${
               sp.repeat !== 'none' ? ` (${sp.repeat === 'daily' ? 'every day' : 'every week'})` : ''
             }${sp.setBy ? `\n${esc(byLine('Set', sp.setBy, sp.setAt))}` : ''}${S.admin ? '\nClick to change' : ''}"><span>${sp.repeat !== 'none' ? '↻ ' : ''}${esc(region)}</span></div>`
         )
         .join('');
       const tip =
-        `${w.e.name}: ${label}` +
+        `${w.e.name}: ${shownLabel}${lt ? ` (scheduled ${label})` : ''}` +
         splits.map((x) => `\nCovering ${x.region}: ${minToTime(x.from)} – ${minToTime(x.to)}`).join('') +
         brks.map(({ b }) => `\n${b.label}: ${fmtBreak(b)}`).join('') +
         (o ? ` (${w.shift.extra ? 'extra shift' : 'adjusted'}${o.note ? ': ' + o.note : ''})${o.setBy ? `\n${byLine(w.shift.extra ? 'Extra shift added' : 'Adjusted', o.setBy, o.setAt)}` : ''}` : '') +
@@ -2658,7 +2675,11 @@
         `\nClick to ${S.admin ? 'add a meeting block or adjust hours' : 'add a meeting block'}`;
       return `<div class="tl-row">
         <div class="tl-who">${avatar(w.e, 'sm')}<div class="tl-names"><div class="tl-name" title="${esc(w.e.name)}">${esc(w.e.name)}</div><div class="tl-sub">${esc(o?.note || w.e.role || '')}</div></div></div>
-        <div class="tl-track"><div class="${cls}" data-emp="${w.e.id}" style="--c:${w.e.color};left:${pct(s)}%;width:${pct(e) - pct(s)}%" title="${esc(tip)}"><span class="tl-label">${shownLabel}${o ? (w.shift.extra ? ' <em>extra shift</em>' : '<b class="adj-star">*</b>') : ''}</span>${splitBlocks}${brkBlocks}${blocks}${ptoBlocks}${lateBlocks}</div></div>
+        <div class="tl-track">${
+          worked
+            ? `<div class="${cls}" data-emp="${w.e.id}" data-from="${s}" data-to="${e}" style="--c:${w.e.color};left:${pct(s)}%;width:${pct(e) - pct(s)}%" title="${esc(tip)}"><span class="tl-label">${shownLabel}${o ? (w.shift.extra ? ' <em>extra shift</em>' : '<b class="adj-star">*</b>') : ''}</span>${splitBlocks}${brkBlocks}${blocks}${ptoBlocks}</div>`
+            : ''
+        }${lateBar}</div>
       </div>`;
     };
     // Someone from another region shown in the region they're covering: a bar
@@ -2751,13 +2772,22 @@
   }
 
   // The hours always sit at the start of the bar. When a meeting, break,
-  // lunch, Late or PTO block is underneath, they get a small solid badge
+  // lunch or PTO block is underneath, they get a small solid badge
   // so they stay readable on top of it.
   function placeBarLabels() {
     for (const bar of $$('#timeline .tl-bar')) {
+      if (!bar.clientWidth) continue; // Home isn't on screen; redone when it is
+      // Late / Leaving early bar: drop the hours (tooltip keeps them) when they don't fit.
+      if (bar.classList.contains('late-bar')) {
+        bar.classList.remove('compact');
+        const txt = $('.late-text', bar);
+        if (txt && txt.scrollWidth > txt.clientWidth + 1) bar.classList.add('compact');
+        continue;
+      }
       const lab = $('.tl-label', bar);
-      if (!lab || !bar.clientWidth) continue; // Home isn't on screen; redone when it is
-      const blocks = [...bar.children].filter((c) => c !== lab && /\b(mtg|brk|ptob|split)\b/.test(c.className));
+      if (!lab) continue;
+      // Blocks hidden because they fall in hours they missed (late / left early) don't count.
+      const blocks = [...bar.children].filter((c) => c !== lab && /\b(mtg|brk|ptob|split)\b/.test(c.className) && c.offsetWidth > 0);
       blocks.forEach((c) => {
         c.style.paddingLeft = '';
         c.classList.remove('name-hidden');
@@ -4778,6 +4808,13 @@
     // Re-place the hours when the window resizes or Home comes back on screen.
     if ('ResizeObserver' in window) new ResizeObserver(() => placeBarLabels()).observe($('#timeline'));
     $('#timeline').addEventListener('click', (ev) => {
+      // The Late / Leaving early bar opens that entry to change or remove.
+      const lateBar = ev.target.closest('.late-bar[data-late-emp]');
+      if (lateBar) {
+        ev.stopPropagation();
+        if (S.admin) openOverrideDialog(lateBar.dataset.lateEmp, S.homeDate, { mode: 'absent' });
+        return;
+      }
       // The dashed "covering" bar shown in the region someone is covering opens that split.
       const visit = ev.target.closest('.tl-bar.visit[data-split]');
       if (visit) {
@@ -4792,12 +4829,11 @@
       if (block) return openMeetingDialog(bar.dataset.emp, S.homeDate, { id: block.dataset.mtg });
       const split = ev.target.closest('.split[data-split]');
       if (split && S.admin) return openOverrideDialog(bar.dataset.emp, S.homeDate, { splitId: split.dataset.split });
-      if (ev.target.closest('.late-block') && S.admin) return openOverrideDialog(bar.dataset.emp, S.homeDate, { mode: 'absent' });
       // Turn the click position into a time, to suggest a meeting start.
+      // The bar covers data-from to data-to (shorter than the shift when they're late or leaving early).
       const e = emp(bar.dataset.emp);
-      const shift = effectiveShift(e, S.homeDate);
       const r = bar.getBoundingClientRect();
-      const s = toMin(shift.start), end = shiftEndMin(shift);
+      const s = +bar.dataset.from, end = +bar.dataset.to;
       const at = Math.floor((s + ((ev.clientX - r.left) / r.width) * (end - s)) / 15) * 15;
       openBarMenu(ev.clientX, ev.clientY, e.id, Math.min(Math.max(at, s), end - 15));
     });
