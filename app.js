@@ -2758,14 +2758,22 @@
       const lab = $('.tl-label', bar);
       if (!lab || !bar.clientWidth) continue; // Home isn't on screen; redone when it is
       const blocks = [...bar.children].filter((c) => c !== lab && /\b(mtg|brk|ptob|split)\b/.test(c.className));
-      blocks.forEach((c) => (c.style.paddingLeft = ''));
+      blocks.forEach((c) => {
+        c.style.paddingLeft = '';
+        c.classList.remove('name-hidden');
+      });
       lab.classList.remove('over');
       const covered = blocks.filter((c) => c.offsetLeft < lab.offsetLeft + lab.offsetWidth + 4);
       lab.classList.toggle('over', covered.length > 0);
       // A meeting or Late block under the badge: start its name after the badge.
+      // If there's no room left for the name, hide it instead: padding a short
+      // block would stretch it past its real end time.
       const end = lab.offsetLeft + lab.offsetWidth + 4;
       for (const c of covered) {
-        if (c.classList.contains('mtg') && end > c.offsetLeft) c.style.paddingLeft = `${end - c.offsetLeft}px`;
+        if (!c.classList.contains('mtg') || end <= c.offsetLeft) continue;
+        const pad = end - c.offsetLeft;
+        if (c.offsetWidth - pad >= 28) c.style.paddingLeft = `${pad}px`;
+        else c.classList.add('name-hidden');
       }
     }
   }
@@ -2849,11 +2857,14 @@
     next.sort((a, b) => a.t - b.t || a.e.name.localeCompare(b.e.name));
     return { now, next };
   }
-  function relTime(mins) {
-    if (mins <= 0) return 'now';
-    if (mins < 60) return `in ${mins} min`;
+  // "45 min", "2 hr", "2 hr 39 min"
+  function durText(mins) {
+    if (mins < 60) return `${mins} min`;
     const h = Math.floor(mins / 60), m = mins % 60;
-    return `in ${h} hr${m ? ` ${m} min` : ''}`;
+    return `${h} hr${m ? ` ${m} min` : ''}`;
+  }
+  function relTime(mins) {
+    return mins <= 0 ? 'now' : `in ${durText(mins)}`;
   }
 
   function renderTimeOff(onPto, pendingPto, notScheduled, working = [], absent = []) {
@@ -2922,7 +2933,7 @@
       </div>`;
     let feed = '';
     if (shownNow.length)
-      feed += `<div class="ev-head">Now</div>` + shownNow.map((ev) => evRow(ev, `until ${minToTime(ev.until)}<small>${ev.until - nowMin} min left</small>`)).join('');
+      feed += `<div class="ev-head">Now</div>` + shownNow.map((ev) => evRow(ev, `until ${minToTime(ev.until)}<small>${durText(ev.until - nowMin)} left</small>`)).join('');
     if (shownNext.length)
       feed +=
         (isToday ? `<div class="ev-head">Up next</div>` : '') +

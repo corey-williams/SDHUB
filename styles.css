@@ -449,6 +449,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 }
 :root[data-theme="dark"] .mtg:hover { filter: brightness(1.12); }
 .mtg-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+/* Too short to show its name next to the hours label (the tooltip still has it). */
+.mtg.name-hidden .mtg-name { visibility: hidden; }
 /* The hours label keeps the bar's own background, so it stays readable over breaks. */
 /* The hours, always at the start of the bar. */
 .tl-bar > .tl-label {
