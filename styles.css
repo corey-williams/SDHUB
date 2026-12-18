@@ -924,6 +924,11 @@ body.is-supervisor .admin-only { display: none !important; }
   background: color-mix(in srgb, var(--r) 22%, var(--mix)); border-radius: 4px; padding: 1px 4px;
 }
 .tl-bar.visit { background: var(--surface); border: 1.5px dashed var(--c); color: color-mix(in srgb, var(--c) 72%, var(--ink)); }
+/* Split shift window: which existing split is being edited. */
+.split-existing { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); font-size: 12.5px; font-weight: 600; color: var(--accent); }
+.split-existing[hidden] { display: none; }
+.split-existing span { flex: 1; min-width: 200px; }
+.split-existing .btn { background: var(--surface); }
 .tl-visit .tl-sub { color: var(--accent); font-weight: 600; }
 .setting-gap { margin-top: 14px; }
 .ovr-section { display: flex; flex-direction: column; gap: 14px; }

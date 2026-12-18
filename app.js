@@ -2668,7 +2668,7 @@
       const bars = spans
         .map(
           (x) =>
-            `<div class="tl-bar visit" style="--c:${w.e.color};--r:${REGION_COLORS[regionOf(w.e)]};left:${pct(x.from)}%;width:${pct(x.to) - pct(x.from)}%" title="${esc(w.e.name)} from ${esc(home)} covering ${esc(x.region)}: ${minToTime(x.from)} – ${minToTime(x.to)}"><span>${minToTime(x.from)} – ${minToTime(x.to)}</span></div>`
+            `<div class="tl-bar visit${S.admin ? ' editable' : ''}" data-split="${x.sp.id}" data-visit-emp="${w.e.id}" style="--c:${w.e.color};--r:${REGION_COLORS[regionOf(w.e)]};left:${pct(x.from)}%;width:${pct(x.to) - pct(x.from)}%" title="${esc(w.e.name)} from ${esc(home)} covering ${esc(x.region)}: ${minToTime(x.from)} – ${minToTime(x.to)}${S.admin ? '\nClick to change or remove' : ''}"><span>${minToTime(x.from)} – ${minToTime(x.to)}</span></div>`
         )
         .join('');
       return `<div class="tl-row tl-visit">
@@ -4469,10 +4469,18 @@
   }
 
   // ---------- split shift fields (inside the Adjust hours window) ----------
-  function fillSplitFields(e, dateStr, shift, splitId) {
+  // With no splitId, a split they already have that day opens for editing;
+  // fresh = true starts a separate new one instead ("Add a separate split").
+  function fillSplitFields(e, dateStr, shift, splitId, { fresh = false } = {}) {
     const f = $('#ovr-form').elements;
+    if (!splitId && !fresh) splitId = splitSpans(e, dateStr, shift)[0]?.sp.id || null;
     const sp = splitId ? S.splits.find((x) => x.id === splitId) : null;
     S.splitEditing = sp ? sp.id : null;
+    $('#split-existing').hidden = !sp;
+    if (sp)
+      $('#split-existing-text').textContent = `Editing ${firstName(e.name)}'s split: ${sp.region}, ${fmtTime(sp.startTime)} – ${fmtTime(sp.endTime)}${
+        sp.repeat === 'daily' ? ', every day' : sp.repeat === 'weekly' ? ', every week' : ''
+      }. Change the hours and Save, or Remove it.`;
     const others = REGIONS.filter((r) => r !== regionOf(e) && !isHidden(r));
     f.splitRegion.innerHTML = others.map((r) => `<option value="${r}">${r}</option>`).join('');
     f.splitRegion.value = sp?.region || others[0] || '';
@@ -4759,6 +4767,13 @@
     // Re-place the hours when the window resizes or Home comes back on screen.
     if ('ResizeObserver' in window) new ResizeObserver(() => placeBarLabels()).observe($('#timeline'));
     $('#timeline').addEventListener('click', (ev) => {
+      // The dashed "covering" bar shown in the region someone is covering opens that split.
+      const visit = ev.target.closest('.tl-bar.visit[data-split]');
+      if (visit) {
+        ev.stopPropagation();
+        if (S.admin) openOverrideDialog(visit.dataset.visitEmp, S.homeDate, { splitId: visit.dataset.split });
+        return;
+      }
       const bar = ev.target.closest('.tl-bar[data-emp]');
       if (!bar) return;
       ev.stopPropagation();
@@ -4876,6 +4891,13 @@
       if (b) setOvrMode(b.dataset.mode);
     };
     $('#ovr-form').elements.splitRepeat.addEventListener('change', updateSplitUI);
+    $('#split-new').onclick = () => {
+      const e = emp(S.ovrEmp);
+      if (!e) return;
+      fillSplitFields(e, S.ovrDate, effectiveShift(e, S.ovrDate), null, { fresh: true });
+      setOvrMode('split');
+      $('#ovr-form').elements.splitRegion.focus();
+    };
     $('#split-scope-seg').onclick = (ev) => {
       const b = ev.target.closest('[data-scope]');
       if (b) setSplitScope(b.dataset.scope);
