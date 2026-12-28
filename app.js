@@ -2546,7 +2546,7 @@
       if ((h - a) % labelEvery === 0) ticks.push(`<span class="tick" style="left:${pct(h * 60)}%">${hourLabel(h)}</span>`);
     }
 
-    // The shift's start and end time, once per row, at the beginning of the first
+    // The shift's start and end time, once per person, at the beginning of the first
     // bar. It sits on top of everything in the row; see placeBarLabels().
     const timesLabel = (from, text, color, pending) =>
       `<span class="tl-label${pending ? ' pending' : ''}" data-left="${pct(from)}" style="--c:${color};left:${pct(from)}%">${esc(text)}</span>`;
@@ -2652,21 +2652,21 @@
         })
         .join('');
       // The bars carry one set of hours: the shift's start and end, at the very
-      // beginning (timesLabel). The line under their name gives the hours
-      // they're here today (first arrival to last finish), and nothing else.
+      // beginning (timesLabel). The line under their name is their title;
+      // hovering over it gives the hours they're here today.
       // The tooltip has the scheduled hours and any adjusted-hours note.
       const hereText = segs.length ? (outs.length ? `${minToTime(segs[0][0])} – ${minToTime(segs[segs.length - 1][1])}` : label) : 'Out';
-      const subTip = [`Here ${hereText}${outs.length ? ` (scheduled ${label})` : ''}`, o && (w.shift.extra ? 'Extra shift' : 'Adjusted hours'), o?.note].filter(Boolean).join('\n');
+      const subTip = [w.e.role, `Here ${hereText}${outs.length ? ` (scheduled ${label})` : ''}`, o && (w.shift.extra ? 'Extra shift' : 'Adjusted hours'), o?.note].filter(Boolean).join('\n');
       return `<div class="tl-row">
-        <div class="tl-who">${avatar(w.e, 'sm')}<div class="tl-names"><div class="tl-name" title="${esc(w.e.name)}">${esc(w.e.name)}</div><div class="tl-sub tl-hours" title="${esc(subTip)}">${esc(hereText)}</div></div></div>
+        <div class="tl-who">${avatar(w.e, 'sm')}<div class="tl-names"><div class="tl-name" title="${esc(w.e.name)}">${esc(w.e.name)}</div><div class="tl-sub" title="${esc(subTip)}">${esc(w.e.role || '')}</div></div></div>
         <div class="tl-track">${workBars}${outBars}${timesLabel(s0, label, w.e.color, w.pending)}</div>
       </div>`;
     };
     // Someone from another region shown in the region they're covering: a bar
-    // for just the covering window(s).
+    // for just the covering window(s), with only the swap icon (no times; the
+    // tooltip has them).
     const visitRow = ({ w, spans }) => {
       const home = regionLabel(regionOf(w.e));
-      const first = Math.min(...spans.map((x) => x.from)), last = Math.max(...spans.map((x) => x.to));
       const bars = spans
         .map(
           (x) =>
@@ -2674,8 +2674,8 @@
         )
         .join('');
       return `<div class="tl-row tl-visit">
-        <div class="tl-who">${avatar(w.e, 'sm')}<div class="tl-names"><div class="tl-name" title="${esc(w.e.name)}">${esc(w.e.name)}</div><div class="tl-sub tl-hours" title="Covering from ${esc(home)}">${spans.map((x) => `${minToTime(x.from)} – ${minToTime(x.to)}`).join(', ')}</div></div></div>
-        <div class="tl-track">${bars}${timesLabel(first, `${minToTime(first)} – ${minToTime(last)}`, w.e.color)}</div>
+        <div class="tl-who">${avatar(w.e, 'sm')}<div class="tl-names"><div class="tl-name" title="${esc(w.e.name)}">${esc(w.e.name)}</div><div class="tl-sub" title="${esc([w.e.role, `Covering from ${home}: ${spans.map((x) => `${minToTime(x.from)} – ${minToTime(x.to)}`).join(', ')}`].filter(Boolean).join('\n'))}">${esc(w.e.role || '')}</div></div></div>
+        <div class="tl-track">${bars}</div>
       </div>`;
     };
     const byStart = (x, y) => toMin(x.shift.start) - toMin(y.shift.start) || x.e.name.localeCompare(y.e.name);

@@ -403,14 +403,12 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .stat.warn .stat-v { color: var(--warn-text); }
 .sec-title { font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 6px; }
 
-.tl { --who: 210px; position: relative; }
+.tl { --who: 236px; position: relative; }
 .tl-row { display: grid; grid-template-columns: var(--who) minmax(0, 1fr); align-items: center; min-height: 42px; }
 .tl-who { display: flex; align-items: center; gap: 10px; padding-right: 12px; min-width: 0; }
 .tl-names { min-width: 0; flex: 1; }
 .tl-name { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tl-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* Their hours today, when the bar is split into pieces (late, PTO, split shifts). */
-.tl-sub.tl-hours { color: var(--ink); font-weight: 600; }
 .tl-track {
   position: relative; height: 34px;
   background-image: repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px calc(100% / var(--hours)));
