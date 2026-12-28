@@ -2546,6 +2546,11 @@
       if ((h - a) % labelEvery === 0) ticks.push(`<span class="tick" style="left:${pct(h * 60)}%">${hourLabel(h)}</span>`);
     }
 
+    // The shift's start and end time, once per row, at the beginning of the first
+    // bar. It sits on top of everything in the row; see placeBarLabels().
+    const timesLabel = (from, text, color, pending) =>
+      `<span class="tl-label${pending ? ' pending' : ''}" data-left="${pct(from)}" style="--c:${color};left:${pct(from)}%">${esc(text)}</span>`;
+
     const row = (w) => {
       const label = `${fmtTime(w.shift.start)} – ${fmtTime(w.shift.end)}`;
       const o = w.shift.override;
@@ -2646,20 +2651,22 @@
           return `<div class="tl-bar out-bar late-bar${S.admin ? ' editable' : ''}${join}" data-late-emp="${w.e.id}" style="--c:${w.e.color};${pos}" title="${esc(tipL)}"><span class="late-text"><b>${esc(what)}</b></span></div>`;
         })
         .join('');
-      // The bars carry no text hours: the line under their name gives the hours
+      // The bars carry one set of hours: the shift's start and end, at the very
+      // beginning (timesLabel). The line under their name gives the hours
       // they're here today (first arrival to last finish), and nothing else.
       // The tooltip has the scheduled hours and any adjusted-hours note.
       const hereText = segs.length ? (outs.length ? `${minToTime(segs[0][0])} – ${minToTime(segs[segs.length - 1][1])}` : label) : 'Out';
       const subTip = [`Here ${hereText}${outs.length ? ` (scheduled ${label})` : ''}`, o && (w.shift.extra ? 'Extra shift' : 'Adjusted hours'), o?.note].filter(Boolean).join('\n');
       return `<div class="tl-row">
         <div class="tl-who">${avatar(w.e, 'sm')}<div class="tl-names"><div class="tl-name" title="${esc(w.e.name)}">${esc(w.e.name)}</div><div class="tl-sub tl-hours" title="${esc(subTip)}">${esc(hereText)}</div></div></div>
-        <div class="tl-track">${workBars}${outBars}</div>
+        <div class="tl-track">${workBars}${outBars}${timesLabel(s0, label, w.e.color, w.pending)}</div>
       </div>`;
     };
     // Someone from another region shown in the region they're covering: a bar
     // for just the covering window(s).
     const visitRow = ({ w, spans }) => {
       const home = regionLabel(regionOf(w.e));
+      const first = Math.min(...spans.map((x) => x.from)), last = Math.max(...spans.map((x) => x.to));
       const bars = spans
         .map(
           (x) =>
@@ -2668,7 +2675,7 @@
         .join('');
       return `<div class="tl-row tl-visit">
         <div class="tl-who">${avatar(w.e, 'sm')}<div class="tl-names"><div class="tl-name" title="${esc(w.e.name)}">${esc(w.e.name)}</div><div class="tl-sub tl-hours" title="Covering from ${esc(home)}">${spans.map((x) => `${minToTime(x.from)} – ${minToTime(x.to)}`).join(', ')}</div></div></div>
-        <div class="tl-track">${bars}</div>
+        <div class="tl-track">${bars}${timesLabel(first, `${minToTime(first)} – ${minToTime(last)}`, w.e.color)}</div>
       </div>`;
     };
     const byStart = (x, y) => toMin(x.shift.start) - toMin(y.shift.start) || x.e.name.localeCompare(y.e.name);
@@ -2753,6 +2760,37 @@
       bar.classList.remove('compact');
       const txt = $('.late-text', bar);
       if (txt && txt.scrollWidth > txt.clientWidth + 1) bar.classList.add('compact');
+    }
+    // The shift times stay at the beginning of the bar. When a meeting, break or
+    // another bar is underneath, they become a small solid badge on top of it.
+    for (const lab of $$('#timeline .tl-label')) {
+      const track = lab.parentElement;
+      if (!track.clientWidth) continue;
+      lab.classList.remove('over');
+      // For a shift starting near the right edge, this keeps the times on the graph.
+      lab.style.left = `max(0px, min(${lab.dataset.left}%, 100% - ${lab.offsetWidth + 8}px))`;
+      const l = lab.getBoundingClientRect();
+      const hits = (el) => {
+        const r = el.getBoundingClientRect();
+        return r.left < l.right && r.right > l.left;
+      };
+      const bars = $$('.tl-bar', track).filter(hits);
+      const b = bars[0]?.getBoundingClientRect();
+      const inside = bars.length === 1 && !bars[0].matches('.out-bar') && b.left <= l.left && b.right >= l.right;
+      if (!inside || $$('.mtg, .brk, .split-ico', track).some(hits)) lab.classList.add('over');
+    }
+    peekUnderTimes();
+  }
+
+  // Pointing at times that cover something hides them, to show what's underneath.
+  // The label ignores the mouse, so the tooltip and clicks go to the bar or block
+  // under it; that's why this goes by position instead of :hover.
+  let timesMouse = null;
+  function peekUnderTimes() {
+    for (const lab of $$('#timeline .tl-label')) {
+      const r = lab.getBoundingClientRect();
+      const m = timesMouse;
+      lab.classList.toggle('peek', !!m && lab.classList.contains('over') && m.x >= r.left && m.x <= r.right && m.y >= r.top && m.y <= r.bottom);
     }
   }
   function renderStartGroups(working) {
@@ -4754,6 +4792,14 @@
     };
     // Re-place the hours when the window resizes or Home comes back on screen.
     if ('ResizeObserver' in window) new ResizeObserver(() => placeBarLabels()).observe($('#timeline'));
+    $('#timeline').addEventListener('mousemove', (ev) => {
+      timesMouse = { x: ev.clientX, y: ev.clientY };
+      peekUnderTimes();
+    });
+    $('#timeline').addEventListener('mouseleave', () => {
+      timesMouse = null;
+      peekUnderTimes();
+    });
     $('#timeline').addEventListener('click', (ev) => {
       // A split shift bar opens that split to change or remove.
       const splitBar = ev.target.closest('.split-out[data-split]');

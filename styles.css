@@ -445,6 +445,21 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .tl-bar.out-bar.compact b { text-transform: none; letter-spacing: 0; }
 /* Layers inside a shift bar, bottom to top: breaks/lunch (see-through stripes), then meetings. */
 .tl-bar { isolation: isolate; z-index: 1; } /* above the Now line */
+/* The shift's start and end time, once per row, at the beginning of the bar and
+   on top of everything. .over (something underneath) and .peek (the mouse is on
+   it, so it hides) are set by placeBarLabels() and peekUnderTimes(). */
+.tl-label {
+  position: absolute; top: 5px; bottom: 5px; z-index: 2; margin-left: 4px; padding: 0 6px;
+  display: flex; align-items: center; white-space: nowrap; pointer-events: none;
+  color: color-mix(in srgb, var(--c) 65%, var(--ink)); font-size: 12px; font-weight: 600;
+}
+.tl-label.pending { color: var(--pto-text); }
+.tl-label.over {
+  top: 8px; bottom: 8px; border-radius: 5px;
+  background: color-mix(in srgb, var(--c) 16%, var(--mix)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--c) 45%, var(--mix));
+}
+.tl-label.pending.over { background: var(--surface); }
+.tl-label.peek { visibility: hidden; }
 .mtg {
   position: absolute; top: 0; bottom: 0; z-index: 3; cursor: pointer;
   display: flex; align-items: center; padding: 0 5px; overflow: hidden; min-width: 0;
