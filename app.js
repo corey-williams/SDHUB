@@ -999,8 +999,6 @@
         // The team folder's name (Admin → Team folder). Empty = FOLDER_NAME.
         folderName: typeof d.settings?.folderName === 'string' ? d.settings.folderName.trim().slice(0, 120) : '',
         ptoMax: normPtoMax(d.settings?.ptoMax),
-        // The last Monday whose timecards reminder was completed.
-        timecardsDone: DATE_RE.test(d.settings?.timecardsDone || '') ? d.settings.timecardsDone : '',
         covDismissed: normCovDismissed(d.settings?.covDismissed),
       },
       notes: Array.isArray(d.notes) ? d.notes.filter((n) => n && n.id && DATE_RE.test(n.date || '') && typeof n.body === 'string').map((n) => ({ ...n, kind: NOTE_KINDS[n.kind] ? n.kind : 'meeting' })) : [],
@@ -2335,58 +2333,8 @@
     if (ok && S.noteEditing === id) { resetNoteForm(); renderNotes(); }
   }
 
-  // ---------- Home: Monday timecards reminder (admin only) ----------
-  // Bellin was due on this Monday, Gundersen the next, then they alternate.
-  const TIMECARD_START = '2026-11-30';
-  const TIMECARD_REGIONS = ['Bellin', 'Gundersen'];
-  // The region due on a date, or null when it isn't a Monday.
-  function timecardsDue(ds) {
-    const days = daysBetween(TIMECARD_START, ds) - 1;
-    return days < 0 || days % 7 ? null : TIMECARD_REGIONS[(days / 7) % TIMECARD_REGIONS.length];
-  }
-  function renderTimecards() {
-    const today = ymd(new Date());
-    const region = timecardsDue(today);
-    const show = isAdmin() && !!region && S.data.settings.timecardsDone < today;
-    $('#timecards-banner').hidden = !show;
-    if (show) $('#timecards-text').innerHTML = `<b>Timecards are due</b> · ${esc(region)}`;
-    // Signed out, or completed in another tab, while the list was open.
-    const dlg = $('#timecards-dialog');
-    if (dlg.open && (!isAdmin() || S.data.settings.timecardsDone >= S.timecards.date)) dlg.close();
-  }
-  function openTimecards() {
-    const date = ymd(new Date());
-    const region = timecardsDue(date);
-    if (!isAdmin() || !region) return renderTimecards();
-    // Checkmarks are never saved: they last until the page is reloaded or closed.
-    if (S.timecards?.date !== date) S.timecards = { date, checked: new Set() };
-    const people = S.employees.filter((e) => regionOf(e) === region).sort((a, b) => a.name.localeCompare(b.name));
-    $('#timecards-sub').textContent = `${region} · due ${fmtDate(date, { weekday: 'long', month: 'long', day: 'numeric' })}`;
-    $('#timecards-list').innerHTML =
-      people
-        .map((e) => `<label class="tc-row"><input type="checkbox" value="${esc(e.id)}"${S.timecards.checked.has(e.id) ? ' checked' : ''} />${avatar(e, 'sm')}<span>${esc(e.name)}</span></label>`)
-        .join('') || `<div class="empty">Nobody is in the ${esc(region)} region.</div>`;
-    countTimecards();
-    $('#timecards-dialog').showModal();
-  }
-  function countTimecards() {
-    const boxes = $$('#timecards-list input');
-    $('#timecards-count').textContent = boxes.length ? `${boxes.filter((b) => b.checked).length} of ${boxes.length} checked` : '';
-  }
-  async function completeTimecards() {
-    const { date } = S.timecards;
-    const left = $$('#timecards-list input').filter((b) => !b.checked).length;
-    if (left && !(await confirmBox('Complete timecards?', `${left} ${left === 1 ? "person isn't" : "people aren't"} checked off. This removes the reminder until next Monday.`, 'Complete'))) return;
-    if (!isAdmin()) return;
-    const ok = await mutate((d) => {
-      if (d.settings.timecardsDone < date) d.settings.timecardsDone = date;
-    }, 'Timecards completed');
-    if (ok && $('#timecards-dialog').open) $('#timecards-dialog').close();
-  }
-
   // ---------- Home: day breakdown ----------
   function renderHome() {
-    renderTimecards();
     const ds = S.homeDate;
     const isToday = ds === ymd(new Date());
     $('#home-dow').textContent = isToday ? 'Today' : fmtDate(ds, { weekday: 'long' });
@@ -5607,15 +5555,6 @@
         renderAdmin();
       }
     };
-    // Monday timecards reminder
-    $('#timecards-open').onclick = openTimecards;
-    $('#timecards-done').onclick = completeTimecards;
-    $$('#timecards-dialog [data-close]').forEach((b) => (b.onclick = () => $('#timecards-dialog').close()));
-    $('#timecards-list').addEventListener('change', (ev) => {
-      if (ev.target.checked) S.timecards.checked.add(ev.target.value);
-      else S.timecards.checked.delete(ev.target.value);
-      countTimecards();
-    });
     // PTO report (PTO tab, admins and supervisors)
     $('#ptorep-open').onclick = openPtoReport;
     $$('#ptorep-dialog [data-close]').forEach((b) => (b.onclick = () => $('#ptorep-dialog').close()));
@@ -6174,8 +6113,6 @@
     // Keep the "Now" line and the Events feed current. Skips while a dialog or
     // picker is open so nothing jumps under the user.
     setInterval(() => {
-      // Shows or hides the timecards reminder if the page is left open past midnight.
-      if (S.data) renderTimecards();
       if (!S.data || document.querySelector('dialog[open]') || P.el || !$('#bar-menu').hidden) return;
       if (currentTab() === 'home' && S.homeDate === ymd(new Date())) renderHome();
       // So "Leaving early" changes to "Left early" on the PTO calendar too.
