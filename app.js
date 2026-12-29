@@ -3207,7 +3207,46 @@
     const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     return `<div class="req-by req-submitted" title="${esc(d.toLocaleString())}">Submitted ${esc(day)} at ${esc(time)}</div>`;
   }
-  function requestRow(p) {
+  // Pending approvals: who else in the requester's region is out on each day they'd be off.
+  // Skips days the requester isn't working anyway (unless that's every day of the request).
+  function regionOffDays(p, e) {
+    const all = [];
+    for (let day = p.start; day <= p.end; day = addDays(day, 1)) all.push(day);
+    const worked = all.filter((day) => effectiveShift(e, day).on);
+    const team = S.employees.filter((x) => x.id !== e.id && regionOf(x) === regionOf(e)).sort((a, b) => a.name.localeCompare(b.name));
+    return (worked.length ? worked : all).map((day) => {
+      const off = [], part = [], pend = [];
+      for (const x of team) {
+        const abs = absenceFor(x, day);
+        const reqs = S.pto.filter((q) => q.employeeId === x.id && q.status !== 'denied' && q.start <= day && q.end >= day);
+        const partial = reqs.filter((q) => q.status === 'approved' && isPartial(q));
+        const waiting = reqs.find((q) => q.status === 'pending');
+        if (reqs.some((q) => q.status === 'approved' && !isPartial(q))) off.push({ e: x, what: '' });
+        else if (abs && !isLate(abs)) off.push({ e: x, what: 'call-in' });
+        else if (partial.length) part.push({ e: x, what: partial.map(ptoHours).join(', ') });
+        else if (waiting) pend.push({ e: x, what: isPartial(waiting) ? `pending, ${ptoHours(waiting)}` : 'pending' });
+      }
+      return { day, off, part, pend };
+    });
+  }
+  function whoElseOff(p, e) {
+    const dayName = (day) => fmtDate(day, { weekday: 'short', month: 'short', day: 'numeric' });
+    const where = regionOf(e) ? `in ${regionLabel(regionOf(e))}` : 'without a region';
+    const days = regionOffDays(p, e);
+    // (x) = different people with approved time off or a call-in on any of the days; pending ones only show in the list.
+    const n = new Set(days.flatMap((d) => [...d.off, ...d.part]).map((x) => x.e.id)).size;
+    if (!n) return '';
+    const label = `Others off ${esc(where)} (${n})`;
+    const open = !!S.whoOff?.has(p.id);
+    const person = (x) => `<span class="off-who"><i class="dot" style="--c:${esc(x.e.color)}"></i>${esc(x.e.name)}${x.what ? ` <em>${esc(x.what)}</em>` : ''}</span>`;
+    const rows = days
+      .map((d) => `<div class="off-day"><b>${esc(dayName(d.day))}</b><div>${[...d.off, ...d.part, ...d.pend].map(person).join('') || '<span class="muted">No one else</span>'}</div></div>`)
+      .join('');
+    return `<button type="button" class="req-off" data-who-off="${esc(p.id)}" aria-expanded="${open}" title="Show or hide who's off">
+        <span class="off-head"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>${label}</span></button>
+      <div class="off-list"${open ? '' : ' hidden'}>${rows}</div>`;
+  }
+  function requestRow(p, showOff = false) {
     const e = emp(p.employeeId);
     if (!e) return '';
     const days = daysBetween(p.start, p.end);
@@ -3232,6 +3271,7 @@
           isPartial(p) ? `${esc(ptoHours(p))}${days > 1 ? ` on ${days} days` : ''}` : `${days} day${days === 1 ? '' : 's'}`
         }</div>
         ${limitNote}
+        ${showOff ? whoElseOff(p, e) : ''}
         ${p.note ? `<div class="req-note">“${esc(p.note)}”</div>` : ''}
         ${submittedLine(p)}
         ${p.decidedBy && !(limitHit && p.decidedBy.startsWith('Automatic')) ? `<div class="req-by">${esc(byLine(p.status === 'denied' ? 'Denied' : 'Approved', p.decidedBy, p.decidedAt))}</div>` : ''}
@@ -3324,7 +3364,7 @@
     // Pending requests, plus auto-denied ones (over the PTO limit) a manager hasn't looked at yet.
     const review = [...pending, ...S.pto.filter(needsReview)];
     $('#approval-list').innerHTML = review.length
-      ? review.sort((a, b) => a.start.localeCompare(b.start)).map(requestRow).join('')
+      ? review.sort((a, b) => a.start.localeCompare(b.start)).map((p) => requestRow(p, true)).join('')
       : `<div class="empty-big">You're all caught up ✨</div>`;
 
     if (!S.employees.length) {
@@ -5432,6 +5472,14 @@
     document.addEventListener('click', async (ev) => {
       const t = ev.target.closest('button');
       if (!t) return;
+      if (t.dataset.whoOff) {
+        // Remembered so it stays open when the list redraws.
+        S.whoOff ||= new Set();
+        const open = !S.whoOff.has(t.dataset.whoOff);
+        S.whoOff[open ? 'add' : 'delete'](t.dataset.whoOff);
+        t.setAttribute('aria-expanded', open);
+        t.nextElementSibling.hidden = !open;
+      }
       if (t.dataset.approve) setStatus(t.dataset.approve, 'approved', 'Request approved');
       if (t.dataset.deny) setStatus(t.dataset.deny, 'denied', 'Request denied');
       if (t.dataset.reset) setStatus(t.dataset.reset, 'pending', 'Moved back to pending');

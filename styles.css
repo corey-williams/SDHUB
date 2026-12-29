@@ -351,6 +351,19 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .req-note { font-size: 12.5px; margin-top: 3px; color: var(--text); opacity: .8; font-style: italic; }
 .req-by { font-size: 12px; margin-top: 3px; color: var(--muted); }
 .by-line { margin: -4px 0 4px; }
+/* Pending approvals: how many others in the region are off; click for names by day. */
+.req-off { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 5px 0 2px; padding: 0; border: 0; background: none; font: inherit; font-size: 12px; color: var(--text); text-align: left; cursor: pointer; }
+.off-head { display: inline-flex; align-items: center; gap: 4px; margin-right: 2px; font-weight: 600; }
+.req-off:hover .off-head { color: var(--accent); }
+.off-head svg { transition: transform .15s; }
+.req-off[aria-expanded="true"] .off-head svg { transform: rotate(90deg); }
+.off-list { margin: 5px 0 4px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); font-size: 12px; }
+.off-list[hidden] { display: none; }
+.off-day { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 8px; padding: 3px 0; }
+.off-day > b { font-weight: 600; }
+.off-day > div { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.off-who em { font-style: normal; color: var(--muted); }
+.off-who .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--c); margin-right: 5px; vertical-align: 1px; }
 .req-actions { display: flex; gap: 6px; }
 
 /* ---------- admin ---------- */
