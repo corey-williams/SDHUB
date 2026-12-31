@@ -1560,6 +1560,7 @@
   }
   function showTab() {
     $('#qa-tab').hidden = !S.admin;
+    $('#admin-tab').hidden = !S.admin;
     const tab = currentTab();
     $$('.tab').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
     $$('.view').forEach((v) => (v.hidden = v.id !== 'view-' + tab));
@@ -1602,10 +1603,21 @@
     const synced = S.data.updatedAt ? new Date(S.data.updatedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
     // Data folder name sits in the footer at the bottom of the page.
     $('#site-foot').innerHTML = `<span class="sync" title="Saving to ${esc(S.dir?.name || '')}/${DATA_FILE}${synced ? ' · last change ' + esc(synced) : ''}"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>${esc(S.dir?.name || '')}</span>`;
-    $('#admin-status').innerHTML =
-      (S.role
-        ? `<button class="btn ghost sm" id="logout" title="Signed in as ${esc(S.role === 'admin' ? adminName() || 'Admin' : emp(S.supId)?.name || 'Supervisor')}">Sign Out - ${S.role === 'admin' ? 'Admin' : 'Supervisor'}</button>`
-        : '');
+    // Login, or the signed-in person's name with the Sign out menu.
+    $('#login-btn').hidden = !!S.role;
+    $('#user-menu').hidden = !S.role;
+    if (!S.role) closeUserMenu();
+    const who = S.role ? actorName() : '';
+    // A blank admin name leaves just the Admin badge.
+    $('#user-role').textContent = isAdmin() ? 'Admin' : 'Supervisor';
+    const named = S.role === 'supervisor' || !!adminName();
+    $('#user-name').textContent = named ? firstName(who) : '';
+    $('#user-name').hidden = !named;
+    $('#user-btn').title = S.role ? `Signed in as ${who} (${isAdmin() ? 'admin' : 'supervisor'})` : '';
+  }
+  function closeUserMenu() {
+    $('#user-pop').hidden = true;
+    $('#user-btn').setAttribute('aria-expanded', 'false');
   }
 
   // ---------- Notes: meeting notes, announcements and reminders ----------
@@ -4899,6 +4911,21 @@
     });
     document.addEventListener('keydown', (ev) => {
       if (ev.key === 'Escape') closeBarMenu();
+    });
+
+    // top bar: the signed-in person's menu
+    $('#user-btn').onclick = () => {
+      const open = $('#user-pop').hidden;
+      $('#user-pop').hidden = !open;
+      $('#user-btn').setAttribute('aria-expanded', String(open));
+    };
+    document.addEventListener('click', (ev) => {
+      if (!ev.target.closest('#user-menu')) closeUserMenu();
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape' || $('#user-pop').hidden) return;
+      closeUserMenu();
+      $('#user-btn').focus();
     });
     window.addEventListener('scroll', closeBarMenu, { passive: true });
 

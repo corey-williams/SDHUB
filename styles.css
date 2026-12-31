@@ -132,9 +132,21 @@ h2 { font-size: 16px; font-weight: 650; }
   display: inline-grid; place-items: center;
 }
 .topbar-right { justify-self: end; display: flex; align-items: center; gap: 10px; }
-.topbar-status { display: flex; align-items: center; gap: 10px; }
-.tab.admin-tab { padding: 7px 12px; border: 1px solid var(--border); background: var(--surface-2); }
-.tab.admin-tab.active { background: var(--surface); }
+#login-btn { text-decoration: none; }
+/* Signed in: role badge and first name, with Sign out underneath */
+.user-menu { position: relative; }
+.user-role { padding: 2px 7px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-text); font-size: 11px; font-weight: 700; }
+#user-name { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-pop {
+  position: absolute; top: calc(100% + 6px); right: 0; min-width: 100%; padding: 6px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: 0 18px 44px -14px rgba(20, 24, 60, .32);
+}
+.user-pop button {
+  width: 100%; padding: 8px 12px; border: 0; border-radius: 8px; background: none;
+  color: var(--text); font: inherit; font-size: 13px; font-weight: 550; text-align: left; white-space: nowrap; cursor: pointer;
+}
+.user-pop button:hover, .user-pop button:focus-visible { background: var(--accent-soft); color: var(--accent); }
 .pill {
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 99px;
   background: var(--ok-soft); color: var(--ok-text); font-size: 12px; font-weight: 600;
@@ -1285,8 +1297,20 @@ dialog form, dialog .dialog-body { padding: 22px; display: flex; flex-direction:
 }
 @media (max-width: 460px) {
   .tabs .tab { padding: 7px 9px; gap: 5px; }
-  /* Four tabs (QA showing): drop the icons so they fit on a phone. */
+  /* Signed in (QA and Admin showing): drop the icons so they fit on a phone. */
   .tabs:has(#qa-tab:not([hidden])) .tab svg { display: none; }
+  .tabs:has(#qa-tab:not([hidden])) { gap: 1px; }
+  .tabs:has(#qa-tab:not([hidden])) .tab { padding: 7px 6px; font-size: 13px; }
+  .tabs #pending-badge { position: absolute; top: -8px; right: -4px; }
+}
+/* Signed in on a narrower window: five tabs and a name need more room. */
+@media (max-width: 1120px) {
+  .tabs:has(#qa-tab:not([hidden])) .tab svg { display: none; }
+  #user-name { max-width: 120px; }
+}
+@media (max-width: 900px) {
+  .topbar:has(#user-menu:not([hidden])) { grid-template-columns: 1fr; justify-items: center; padding: 10px 14px; }
+  .topbar:has(#user-menu:not([hidden])) .topbar-right { justify-self: center; }
 }
 /* QA: notes from the review with the team member */
 .qa-reviewed-row { display: flex; flex-direction: column; gap: 10px; }

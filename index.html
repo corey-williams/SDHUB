@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" href="app-icon-192.png?v=6" />
   <!-- ?v= on styles.css and app.js: changed with each update, so a new page
        never runs with an old cached app.js or styles.css (or the other way round). -->
-  <link rel="stylesheet" href="styles.css?v=20261229-33" />
+  <link rel="stylesheet" href="styles.css?v=20261231-38" />
   <!-- Dark mode is set before the page draws, so it never flashes light first. -->
   <script>try { if (localStorage.getItem('sdh-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) {}</script>
 </head>
@@ -38,19 +38,30 @@
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6v3H9z"/><path d="M9 4.5H6V21h12V4.5h-3"/><path d="M9 14l2 2 4-4"/></svg>
         QA
       </a>
+      <!-- Admin is the last tab, shown only when signed in. -->
+      <a href="#admin" class="tab" data-tab="admin" id="admin-tab" hidden>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg>
+        Admin
+        <span class="badge" id="pending-badge" hidden></span>
+      </a>
     </nav>
-    <!-- Admin sits on the right, away from the tabs everyone uses. -->
     <div class="topbar-right">
       <button type="button" class="btn ghost icon theme-btn" id="theme-btn" aria-label="Switch to dark mode" title="Dark mode">
         <svg class="ico-moon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg>
         <svg class="ico-sun" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
       </button>
-      <div id="admin-status" class="topbar-status"></div>
-      <a href="#admin" class="tab admin-tab" data-tab="admin">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg>
-        Admin
-        <span class="badge" id="pending-badge" hidden></span>
-      </a>
+      <!-- Login when signed out; a role badge and first name with a Sign out menu when signed in. -->
+      <a href="#admin" class="btn ghost" id="login-btn">Login</a>
+      <div class="user-menu" id="user-menu" hidden>
+        <button type="button" class="btn ghost" id="user-btn" aria-expanded="false" aria-controls="user-pop">
+          <span class="user-role" id="user-role"></span>
+          <span id="user-name"></span>
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <div class="user-pop" id="user-pop" hidden>
+          <button type="button" id="logout">Sign out</button>
+        </div>
+      </div>
     </div>
   </header>
 
@@ -347,10 +358,10 @@
           <span class="lock">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
           </span>
-          <h2>Admin sign in</h2>
+          <h2>Login</h2>
           <p class="muted small">Enter the admin PIN or your supervisor PIN.</p>
           <input type="password" name="pin" placeholder="PIN" inputmode="numeric" required />
-          <button class="btn primary block" type="submit">Unlock</button>
+          <button class="btn primary block" type="submit">Login</button>
         </form>
       </div>
 
@@ -521,7 +532,7 @@
                 <input name="adminName" maxlength="60" placeholder="Your name" class="admin-name-input" />
                 <button class="btn ghost sm" type="submit">Save</button>
               </div>
-              <p class="muted small note">Shown as "Added by …" on notes you add, instead of "Admin".</p>
+              <p class="muted small note">Shown at the top right when you're signed in, and as "Added by …" on notes you add, instead of "Admin".</p>
             </form>
             <span class="label setting-gap">Admin PIN</span>
             <form id="pin-form" autocomplete="off">
@@ -584,7 +595,7 @@
             <button type="button" class="btn ghost sm" id="sup-show">Show</button>
             <button type="button" class="btn ghost sm" id="sup-gen">Generate</button>
           </div>
-          <p class="muted small">They sign in on the Admin tab with this PIN to approve PTO and adjust hours. Only you can see or reset it; they can't change it. Type a new PIN to reset it.</p>
+          <p class="muted small">They sign in with the Login button and this PIN to approve PTO and adjust hours. Only you can see or reset it; they can't change it. Type a new PIN to reset it.</p>
         </div>
       </div>
       <div class="field">
@@ -1127,6 +1138,6 @@
       setTimeout(show, 12000);
     })();
   </script>
-  <script src="app.js?v=20261229-33"></script>
+  <script src="app.js?v=20261231-38"></script>
 </body>
 </html>
