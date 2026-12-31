@@ -498,6 +498,8 @@
     return Date.now() >= at.getTime();
   }
   const reasonText = (a, dateStr) => (hasLeft(a, dateStr) ? 'Left early' : a.reason);
+  // The pill in Events: "Leaving at 2 PM", then "Left at 2 PM" once that time has passed.
+  const absencePill = (a, dateStr) => (a.reason === LEAVING && TIME_RE.test(a.arriveAt || '') ? `${hasLeft(a, dateStr) ? 'Left' : 'Leaving'} at ${fmtTime(a.arriveAt)}` : a.reason);
   // Everything that makes someone unavailable during their shift.
   function busySpans(e, dateStr, shift) {
     return [...meetingSpans(e, dateStr, shift), ...breakSpans(e, dateStr, shift), ...ptoSpans(e, dateStr, shift), ...lateSpans(e, dateStr, shift)];
@@ -2917,7 +2919,7 @@
         .map(({ e, absence: a }) =>
           personRow(
             e,
-            `<span class="ooo-right"><span class="tag absent"${a.setBy ? ` title="${esc(byLine('Set', a.setBy, a.setAt))}"` : ''}>${esc(reasonText(a, S.homeDate))}</span>${S.admin ?`<button class="btn ghost icon xs" data-unabsent="${a.id}" data-unabsent-emp="${e.id}" title="Edit or remove" aria-label="Edit absence for ${esc(e.name)}"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>` : ''}</span>`,
+            `<span class="ooo-right"><span class="tag absent"${a.setBy ? ` title="${esc(byLine('Set', a.setBy, a.setAt))}"` : ''}>${esc(absencePill(a, S.homeDate))}</span>${S.admin ?`<button class="btn ghost icon xs" data-unabsent="${a.id}" data-unabsent-emp="${e.id}" title="Edit or remove" aria-label="Edit absence for ${esc(e.name)}"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>` : ''}</span>`,
             // Just who and their region; the tag says why.
             sub(e, '')
           )
