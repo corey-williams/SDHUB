@@ -368,12 +368,22 @@
       .filter((x) => x.to > x.from)
       .sort((x, y) => x.from - y.from);
   }
-  // People from other regions covering `region` on a date: [{ w, spans }].
+  // The part of each split they're actually here for: late, leaving early and
+  // partial-day PTO are cut out, so a split can shrink, break in two or drop off.
+  function splitHere(e, dateStr, shift) {
+    const away = [...lateSpans(e, dateStr, shift), ...ptoSpans(e, dateStr, shift)];
+    return splitSpans(e, dateStr, shift).flatMap((x) => {
+      let parts = [[x.from, x.to]];
+      for (const y of away) parts = parts.flatMap(([a, b]) => [[a, Math.min(b, y.from)], [Math.max(a, y.to), b]]).filter(([a, b]) => b > a);
+      return parts.map(([from, to]) => ({ ...x, from, to }));
+    });
+  }
+  // People from other regions covering `region` on a date, for the time they're here: [{ w, spans }].
   function visitorsFor(region, dateStr) {
     if (!splitsEnabled()) return [];
     return dayStatus(dateStr)
       .working.filter((w) => visibleEmp(w.e) && regionOf(w.e) !== region)
-      .map((w) => ({ w, spans: splitSpans(w.e, dateStr, w.shift).filter((x) => x.region === region) }))
+      .map((w) => ({ w, spans: splitHere(w.e, dateStr, w.shift).filter((x) => x.region === region) }))
       .filter((v) => v.spans.length);
   }
 
@@ -2577,12 +2587,7 @@
         ...ptoSpans(w.e, S.homeDate, w.shift).map((x) => ({ ...x, kind: 'pto' })),
       ];
       // A split during time they're out anyway only shows for the part they're in.
-      const splits = splitSpans(w.e, S.homeDate, w.shift);
-      const splitOuts = splits.flatMap((x) => {
-        let parts = [[x.from, x.to]];
-        for (const y of away) parts = parts.flatMap(([a, b]) => [[a, Math.min(b, y.from)], [Math.max(a, y.to), b]]).filter(([a, b]) => b > a);
-        return parts.map(([from, to]) => ({ ...x, from, to, kind: 'split' }));
-      });
+      const splitOuts = splitHere(w.e, S.homeDate, w.shift).map((x) => ({ ...x, kind: 'split' }));
       const outs = [...away, ...splitOuts].sort((x, y) => x.from - y.from);
       const segs = [];
       let cur = s0;
@@ -2624,7 +2629,7 @@
       const tip =
         `${w.e.name}: ${outs.length ? `${segs.map(([s, e]) => segText(s, e)).join(', ') || 'out'} (scheduled ${label})` : label}` +
         outText +
-        splits.map((x) => `\nCovering ${x.region}: ${minToTime(x.from)} – ${minToTime(x.to)}`).join('') +
+        splitOuts.map((x) => `\nCovering ${x.region}: ${minToTime(x.from)} – ${minToTime(x.to)}`).join('') +
         brks.map(({ b }) => `\n${b.label}: ${fmtBreak(b)}`).join('') +
         (o ? ` (${w.shift.extra ? 'extra shift' : 'adjusted'}${o.note ? ': ' + o.note : ''})${o.setBy ? `\n${byLine(w.shift.extra ? 'Extra shift added' : 'Adjusted', o.setBy, o.setAt)}` : ''}` : '') +
         (w.pending ? ' (PTO pending)' : '') +
@@ -2866,7 +2871,7 @@
         if (x.from <= nowMin && nowMin < x.to) add(now, { t: x.from, until: x.to, kind: 'pto', text: leaving ? `${name} left early (PTO)` : `${name} is out (PTO)` });
         else if (nowMin < x.from) add(next, { t: x.from, until: x.to, kind: 'pto', text: leaving ? `${name} leaves for PTO` : `${name} is out for PTO until ${minToTime(x.to)}` });
       }
-      for (const x of splitSpans(w.e, dateStr, w.shift)) {
+      for (const x of splitHere(w.e, dateStr, w.shift)) {
         if (x.from <= nowMin && nowMin < x.to) add(now, { t: x.from, until: x.to, kind: 'split', text: `${name} is covering ${x.region}` });
         else if (nowMin < x.from) add(next, { t: x.from, until: x.to, kind: 'split', text: `${name} covers ${x.region}` });
       }
